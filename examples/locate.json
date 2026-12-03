@@ -1,0 +1,120 @@
+{
+  "operation": "locate",
+  "stations": [
+    {
+      "id": "STA1",
+      "longitude": 102.78,
+      "latitude": 27.61
+    },
+    {
+      "id": "STA2",
+      "longitude": 102.38,
+      "latitude": 27.97
+    },
+    {
+      "id": "STA3",
+      "longitude": 101.89,
+      "latitude": 27.39
+    },
+    {
+      "id": "STA4",
+      "longitude": 102.73,
+      "latitude": 26.86
+    },
+    {
+      "id": "STA5",
+      "longitude": 103.71,
+      "latitude": 27.54
+    },
+    {
+      "id": "STA6",
+      "longitude": 101.33,
+      "latitude": 26.81
+    }
+  ],
+  "picks": [
+    {
+      "station_id": "STA1",
+      "phase": "Pg",
+      "time": 1767225605.72197
+    },
+    {
+      "station_id": "STA1",
+      "phase": "Sg",
+      "time": 1767225609.5072
+    },
+    {
+      "station_id": "STA2",
+      "phase": "Pg",
+      "time": 1767225609.58317
+    },
+    {
+      "station_id": "STA2",
+      "phase": "Sg",
+      "time": 1767225615.97974
+    },
+    {
+      "station_id": "STA3",
+      "phase": "Pg",
+      "time": 1767225610.9059
+    },
+    {
+      "station_id": "STA3",
+      "phase": "Sg",
+      "time": 1767225618.19703
+    },
+    {
+      "station_id": "STA4",
+      "phase": "Pg",
+      "time": 1767225613.15956
+    },
+    {
+      "station_id": "STA4",
+      "phase": "Sg",
+      "time": 1767225621.97485
+    },
+    {
+      "station_id": "STA5",
+      "phase": "Pg",
+      "time": 1767225620.62774
+    },
+    {
+      "station_id": "STA5",
+      "phase": "Sg",
+      "time": 1767225634.61028
+    },
+    {
+      "station_id": "STA5",
+      "phase": "Pn",
+      "time": 1767225620.9736
+    },
+    {
+      "station_id": "STA5",
+      "phase": "Sn",
+      "time": 1767225635.7974
+    },
+    {
+      "station_id": "STA6",
+      "phase": "Pg",
+      "time": 1767225623.61366
+    },
+    {
+      "station_id": "STA6",
+      "phase": "Sg",
+      "time": 1767225639.65158
+    },
+    {
+      "station_id": "STA6",
+      "phase": "Pn",
+      "time": 1767225623.38198
+    },
+    {
+      "station_id": "STA6",
+      "phase": "Sn",
+      "time": 1767225640.11958
+    }
+  ],
+  "search": {
+    "radius_km": 110
+  }
+}

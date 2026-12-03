@@ -1,0 +1,368 @@
+{
+  "model": "iasp91",
+  "label_solver": "seismicx-cuda",
+  "sampling_seed": 2913,
+  "training_seed": 822,
+  "epochs": 160,
+  "training_pairs": 95161,
+  "held_out_pairs": 7360,
+  "distance_km": [
+    0,
+    350.0
+  ],
+  "source_depth_km": [
+    0,
+    30.0
+  ],
+  "buried_receiver_depth_km": [
+    0.15,
+    1.0
+  ],
+  "variants": {
+    "iasp91": {
+      "onnx_max_parity_s": 3.0517578125e-05,
+      "phases": {
+        "P": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.008056897670030594,
+          "p95_s": 0.018515488132834435,
+          "max_s": 0.09332084655761719
+        },
+        "S": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.011464044451713562,
+          "p95_s": 0.02985076606273651,
+          "max_s": 0.11688995361328125
+        },
+        "Pg": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.0040402947925031185,
+          "p95_s": 0.012460993602871895,
+          "max_s": 0.043938636779785156
+        },
+        "Sg": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.006917949765920639,
+          "p95_s": 0.020906630903482437,
+          "max_s": 0.06955909729003906
+        },
+        "Pn": {
+          "taup_valid": 4837,
+          "compared": 4834,
+          "false_available": 1,
+          "false_unavailable": 3,
+          "mae_s": 0.002133134752511978,
+          "p95_s": 0.005370521917939186,
+          "max_s": 0.023334503173828125
+        },
+        "Sn": {
+          "taup_valid": 4711,
+          "compared": 4710,
+          "false_available": 8,
+          "false_unavailable": 1,
+          "mae_s": 0.003299000905826688,
+          "p95_s": 0.007427215576171875,
+          "max_s": 0.025234222412109375
+        }
+      },
+      "buried_receiver_phases": {
+        "P": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.008356999605894089,
+          "p95_s": 0.019157730042934418,
+          "max_s": 0.0825958251953125
+        },
+        "S": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.01166178286075592,
+          "p95_s": 0.029423044994473457,
+          "max_s": 0.11530494689941406
+        },
+        "Pg": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.004313192795962095,
+          "p95_s": 0.01382121816277504,
+          "max_s": 0.04145622253417969
+        },
+        "Sg": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.007219888735562563,
+          "p95_s": 0.02127666398882866,
+          "max_s": 0.0749359130859375
+        },
+        "Pn": {
+          "taup_valid": 4848,
+          "compared": 4835,
+          "false_available": 0,
+          "false_unavailable": 13,
+          "mae_s": 0.0021432540379464626,
+          "p95_s": 0.005430025979876518,
+          "max_s": 0.023321151733398438
+        },
+        "Sn": {
+          "taup_valid": 4727,
+          "compared": 4717,
+          "false_available": 1,
+          "false_unavailable": 10,
+          "mae_s": 0.0033454878721386194,
+          "p95_s": 0.0074699390679597855,
+          "max_s": 0.02519989013671875
+        }
+      }
+    },
+    "iasp91-aeqd-km": {
+      "onnx_max_parity_s": 0.0009613037109375,
+      "phases": {
+        "P": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.008058744482696056,
+          "p95_s": 0.01853618398308754,
+          "max_s": 0.09328651428222656
+        },
+        "S": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.011466898955404758,
+          "p95_s": 0.029880713671445847,
+          "max_s": 0.11696243286132812
+        },
+        "Pg": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.0040408773347735405,
+          "p95_s": 0.012451361864805222,
+          "max_s": 0.04391956329345703
+        },
+        "Sg": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.006917994935065508,
+          "p95_s": 0.02098197489976883,
+          "max_s": 0.06946754455566406
+        },
+        "Pn": {
+          "taup_valid": 4837,
+          "compared": 4834,
+          "false_available": 1,
+          "false_unavailable": 3,
+          "mae_s": 0.0021320416126400232,
+          "p95_s": 0.005376911722123623,
+          "max_s": 0.023294448852539062
+        },
+        "Sn": {
+          "taup_valid": 4711,
+          "compared": 4710,
+          "false_available": 8,
+          "false_unavailable": 1,
+          "mae_s": 0.003296614857390523,
+          "p95_s": 0.007433127611875534,
+          "max_s": 0.025241851806640625
+        }
+      },
+      "buried_receiver_phases": {
+        "P": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.008359188213944435,
+          "p95_s": 0.019146960228681564,
+          "max_s": 0.08256149291992188
+        },
+        "S": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.011665286496281624,
+          "p95_s": 0.02950553596019745,
+          "max_s": 0.11543846130371094
+        },
+        "Pg": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.004314078018069267,
+          "p95_s": 0.013790320605039597,
+          "max_s": 0.041459083557128906
+        },
+        "Sg": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.007221464533358812,
+          "p95_s": 0.02123374491930008,
+          "max_s": 0.0747528076171875
+        },
+        "Pn": {
+          "taup_valid": 4848,
+          "compared": 4835,
+          "false_available": 0,
+          "false_unavailable": 13,
+          "mae_s": 0.002142215147614479,
+          "p95_s": 0.005432508885860443,
+          "max_s": 0.023281097412109375
+        },
+        "Sn": {
+          "taup_valid": 4727,
+          "compared": 4717,
+          "false_available": 1,
+          "false_unavailable": 10,
+          "mae_s": 0.003343147924169898,
+          "p95_s": 0.007495112717151642,
+          "max_s": 0.02520751953125
+        }
+      }
+    },
+    "iasp91-aeqd-m": {
+      "onnx_max_parity_s": 0.0009307861328125,
+      "phases": {
+        "P": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.008058243431150913,
+          "p95_s": 0.01852712221443653,
+          "max_s": 0.09335899353027344
+        },
+        "S": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.011464286595582962,
+          "p95_s": 0.029877088963985443,
+          "max_s": 0.11696243286132812
+        },
+        "Pg": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.004039285238832235,
+          "p95_s": 0.01245555654168129,
+          "max_s": 0.043936729431152344
+        },
+        "Sg": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.006917612627148628,
+          "p95_s": 0.020883172750473022,
+          "max_s": 0.06990242004394531
+        },
+        "Pn": {
+          "taup_valid": 4837,
+          "compared": 4834,
+          "false_available": 1,
+          "false_unavailable": 3,
+          "mae_s": 0.002134996000677347,
+          "p95_s": 0.005380154587328434,
+          "max_s": 0.023313522338867188
+        },
+        "Sn": {
+          "taup_valid": 4711,
+          "compared": 4710,
+          "false_available": 8,
+          "false_unavailable": 1,
+          "mae_s": 0.00330133899115026,
+          "p95_s": 0.007439708337187767,
+          "max_s": 0.025146484375
+        }
+      },
+      "buried_receiver_phases": {
+        "P": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.008357965387403965,
+          "p95_s": 0.019185584038496017,
+          "max_s": 0.08263397216796875
+        },
+        "S": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.011662228032946587,
+          "p95_s": 0.029567908495664597,
+          "max_s": 0.11518669128417969
+        },
+        "Pg": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.004312092904001474,
+          "p95_s": 0.01379958912730217,
+          "max_s": 0.041459083557128906
+        },
+        "Sg": {
+          "taup_valid": 7360,
+          "compared": 7360,
+          "false_available": 0,
+          "false_unavailable": 0,
+          "mae_s": 0.007220489904284477,
+          "p95_s": 0.021233174949884415,
+          "max_s": 0.0747528076171875
+        },
+        "Pn": {
+          "taup_valid": 4848,
+          "compared": 4835,
+          "false_available": 0,
+          "false_unavailable": 13,
+          "mae_s": 0.0021452021319419146,
+          "p95_s": 0.0054531097412109375,
+          "max_s": 0.0233001708984375
+        },
+        "Sn": {
+          "taup_valid": 4727,
+          "compared": 4717,
+          "false_available": 1,
+          "false_unavailable": 10,
+          "mae_s": 0.0033480594865977764,
+          "p95_s": 0.007503509521484375,
+          "max_s": 0.025112152099609375
+        }
+      }
+    }
+  }
+}
