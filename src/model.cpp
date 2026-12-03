@@ -3,11 +3,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
-#include <iomanip>
 #include <limits>
-#include <locale>
 #include <numbers>
-#include <sstream>
 #include <stdexcept>
 
 namespace seismicx::detail {
@@ -103,59 +100,46 @@ Projection::Projection(const Json& config) {
         throw std::invalid_argument("projection must be geographic/degrees or aeqd/km or aeqd/m");
     }
     scale_ = units == "km" ? 0.001 : 1;
-    const double lon = config.at("lon0");
-    const double lat = config.at("lat0");
-    if (!std::isfinite(lon) || !std::isfinite(lat) || std::abs(lon) > 180 || std::abs(lat) > 90) {
+    lon0_ = config.at("lon0");
+    lat0_ = config.at("lat0");
+    if (!std::isfinite(lon0_) || !std::isfinite(lat0_) || std::abs(lon0_) > 180 || std::abs(lat0_) > 90) {
         throw std::invalid_argument("invalid AEQD projection center");
     }
-    std::ostringstream spec;
-    spec.imbue(std::locale::classic());
-    spec << std::setprecision(17) << "+proj=aeqd +lon_0=" << lon << " +lat_0=" << lat;
+    static const auto wgs84 = [] {
+        geod_geodesic result{};
+        geod_init(&result, 6378137.0, 1.0 / 298.257223563);
+        return result;
+    }();
+    geodesic_ = wgs84;
     if (config.contains("radius_km")) {
         const double radius = config.at("radius_km");
-        if (!std::isfinite(radius) || radius <= 0) throw std::invalid_argument("invalid projection radius");
-        spec << " +R=" << radius * 1000;
-    } else {
-        spec << " +ellps=WGS84";
+        if (!std::isfinite(radius) || radius <= 0 || radius > std::numeric_limits<double>::max() / 1000) {
+            throw std::invalid_argument("invalid projection radius");
+        }
+        geod_init(&*geodesic_, radius * 1000, 0);
     }
-    spec << " +units=m";
-    context_ = proj_context_create();
-    if (!context_) throw std::runtime_error("could not initialize PROJ");
-    // The generated projection supplies its ellipsoid or radius explicitly.
-    // PROJ may still probe an unrelated database from the host environment.
-    proj_log_level(context_, PJ_LOG_NONE);
-    projection_ = proj_create(context_, spec.str().c_str());
-    if (!projection_) {
-        proj_context_destroy(context_);
-        throw std::runtime_error("could not construct AEQD projection");
-    }
-}
-
-Projection::~Projection() {
-    if (projection_) proj_destroy(projection_);
-    if (context_) proj_context_destroy(context_);
 }
 
 std::array<double, 3> Projection::forward(Point point) const {
-    if (!projection_) return {point.lon, point.lat, point.z_km};
-    std::scoped_lock lock(mutex_);
-    proj_errno_reset(projection_);
-    const auto result = proj_trans(projection_, PJ_FWD, proj_coord(point.lon * radians, point.lat * radians, 0, 0));
-    if (proj_errno(projection_) || !std::isfinite(result.xy.x) || !std::isfinite(result.xy.y)) {
+    if (!geodesic_) return {point.lon, point.lat, point.z_km};
+    double distance, azimuth;
+    geod_inverse(&*geodesic_, lat0_, lon0_, point.lat, point.lon, &distance, &azimuth, nullptr);
+    if (!std::isfinite(distance) || !std::isfinite(azimuth)) {
         throw std::invalid_argument("cannot project coordinate with the model's AEQD projection");
     }
-    return {result.xy.x * scale_, result.xy.y * scale_, point.z_km * scale_ * 1000};
+    return {distance * std::sin(azimuth * radians) * scale_,
+            distance * std::cos(azimuth * radians) * scale_, point.z_km * scale_ * 1000};
 }
 
 Point Projection::inverse(double x, double y, double depth) const {
-    if (!projection_) return {x, y, depth};
-    std::scoped_lock lock(mutex_);
-    proj_errno_reset(projection_);
-    const auto result = proj_trans(projection_, PJ_INV, proj_coord(x / scale_, y / scale_, 0, 0));
-    if (proj_errno(projection_) || !std::isfinite(result.lp.lam) || !std::isfinite(result.lp.phi)) {
+    if (!geodesic_) return {x, y, depth};
+    double lat, lon;
+    geod_direct(&*geodesic_, lat0_, lon0_, std::atan2(x, y) / radians, std::hypot(x, y) / scale_,
+                &lat, &lon, nullptr);
+    if (!std::isfinite(lat) || !std::isfinite(lon)) {
         throw std::invalid_argument("cannot inverse-project search coordinate");
     }
-    return {std::remainder(result.lp.lam / radians, 360.0), result.lp.phi / radians, depth};
+    return {lon, lat, depth};
 }
 
 Model::Model(const std::filesystem::path& path, std::string requested)

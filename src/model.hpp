@@ -2,14 +2,14 @@
 
 #include <array>
 #include <filesystem>
-#include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 #include <onnxruntime_cxx_api.h>
-#include <proj.h>
+#include <geodesic.h>
 
 namespace seismicx::detail {
 
@@ -25,18 +25,15 @@ struct Point {
 class Projection {
 public:
     explicit Projection(const Json& config);
-    ~Projection();
-    Projection(const Projection&) = delete;
-    Projection& operator=(const Projection&) = delete;
 
     std::array<double, 3> forward(Point point) const;
     Point inverse(double x, double y, double depth) const;
 
 private:
-    PJ_CONTEXT* context_ = nullptr;
-    PJ* projection_ = nullptr;
+    std::optional<geod_geodesic> geodesic_;
+    double lon0_ = 0;
+    double lat0_ = 0;
     double scale_ = 1;
-    mutable std::mutex mutex_;
 };
 
 class Model {
