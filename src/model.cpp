@@ -140,7 +140,7 @@ bool in_longitude(const std::optional<Range>& bounds, double lon) {
 
 Json checked_domain(const Json& metadata, const Json& manifest) {
     Json result = Json::object();
-    for (const auto* key : {"source_depth_km", "station_depth_km", "distance_km"}) {
+    for (const auto* key : {"source_depth_km", "station_depth_km", "distance_km", "projected_x_km", "projected_y_km"}) {
         if (metadata.contains(key)) result[key] = metadata.at(key);
     }
     if (metadata.contains("training_xy_km_limit")) {
@@ -152,7 +152,8 @@ Json checked_domain(const Json& metadata, const Json& manifest) {
     for (auto item = domain.begin(); item != domain.end(); ++item) {
         const auto& key = item.key();
         if (key != "longitude_deg" && key != "latitude_deg" && key != "source_depth_km" &&
-            key != "station_depth_km" && key != "distance_km" && key != "projected_xy_limit_km") {
+            key != "station_depth_km" && key != "distance_km" && key != "projected_xy_limit_km" &&
+            key != "projected_x_km" && key != "projected_y_km") {
             throw std::invalid_argument("unknown model domain field: " + key);
         }
         if (result.contains(key)) {
@@ -333,12 +334,16 @@ Model::Model(const std::filesystem::path& path, std::string requested) : session
     source_depth_ = domain_range(domain, "source_depth_km", 0, unbounded);
     station_depth_ = domain_range(domain, "station_depth_km", -unbounded, unbounded);
     distance_ = domain_range(domain, "distance_km", 0, unbounded);
-    if (domain.contains("projected_xy_limit_km")) {
+    projected_x_km_ = domain_range(domain, "projected_x_km", -unbounded, unbounded);
+    projected_y_km_ = domain_range(domain, "projected_y_km", -unbounded, unbounded);
+    if (projected_x_km_ || projected_y_km_ || domain.contains("projected_xy_limit_km")) {
         if (projection.at("type") == "geographic") {
-            throw std::invalid_argument("projected_xy_limit_km requires a projected model");
+            throw std::invalid_argument("projected bounds require a projected model");
         }
-        projected_xy_limit_km_ = checked_number(domain.at("projected_xy_limit_km"), "projected_xy_limit_km", 0, unbounded);
         projected_units_per_km_ = projection.at("units") == "m" ? 1000 : 1;
+    }
+    if (domain.contains("projected_xy_limit_km")) {
+        projected_xy_limit_km_ = checked_number(domain.at("projected_xy_limit_km"), "projected_xy_limit_km", 0, unbounded);
     }
     if (metadata_.contains("earth_radius_km")) {
         earth_radius_km_ = checked_number(metadata_.at("earth_radius_km"), "earth_radius_km", 1, unbounded);
@@ -393,8 +398,9 @@ Coordinates Model::coordinates(Point point, bool source) const {
     if (!source && station_z_ == "elevation") point.z_km = -point.z_km;
     try {
         const auto xyz = projection_->forward(point);
-        if (projected_xy_limit_km_ &&
-            std::max(std::abs(xyz[0]), std::abs(xyz[1])) / projected_units_per_km_ > *projected_xy_limit_km_) {
+        const double x_km = xyz[0] / projected_units_per_km_, y_km = xyz[1] / projected_units_per_km_;
+        if (!in_range(projected_x_km_, x_km) || !in_range(projected_y_km_, y_km) ||
+            (projected_xy_limit_km_ && std::max(std::abs(x_km), std::abs(y_km)) > *projected_xy_limit_km_)) {
             return {{}, "projected_xy_out_of_range"};
         }
         return {as_float(xyz), nullptr};

@@ -70,6 +70,7 @@ private:
     std::unique_ptr<Projection> projection_;
     std::string station_z_;
     std::optional<Range> longitude_, latitude_, source_depth_, station_depth_, distance_;
+    std::optional<Range> projected_x_km_, projected_y_km_;
     std::optional<double> projected_xy_limit_km_, earth_radius_km_;
     double projected_units_per_km_ = 1;
     std::vector<double> phase_mae_;

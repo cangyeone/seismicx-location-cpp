@@ -83,6 +83,25 @@ int main(int argc, char** argv) {
             require(layered.run(request).at("arrivals").size() == 42, "preset failed to predict");
         }
         {
+            std::ifstream input(models / "ak135-aeqd-m.model.json");
+            auto region = json::parse(input);
+            region["onnx"] = std::filesystem::absolute(models / "ak135-aeqd-m.onnx").string();
+            region["domain"]["projected_x_km"] = {-20, 50};
+            region["domain"]["projected_y_km"] = {-20, 50};
+            const auto path = settings.path / "rectangle.model.json";
+            std::ofstream(path) << region;
+            const seismicx::Locator rectangle(path, device);
+            auto query = request;
+            query["phases"] = {"P"};
+            query["stations"] = {stations[0], stations[1], stations[2]};
+            const auto arrivals = rectangle.run(query).at("arrivals");
+            require(arrivals[0].at("available") == true, "rectangle rejected an in-domain station");
+            require(arrivals[1].at("unavailable_reason") == "projected_xy_out_of_range",
+                    "rectangle failed to screen Y outside its range");
+            require(arrivals[2].at("unavailable_reason") == "projected_xy_out_of_range",
+                    "rectangle failed to screen X outside its range");
+        }
+        {
             const seismicx::Locator hybrid(models / "regional-hybrid.onnx", device);
             const seismicx::Locator ps(models / "time.real.v1.0.onnx", device);
             const seismicx::Locator four(models / "time.real.pnsn.switch.v1.1.onnx", device);

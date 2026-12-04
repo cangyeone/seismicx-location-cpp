@@ -85,9 +85,9 @@ cmake --install build --prefix "$PWD/install"
 - 搜索范围通过 `--locator-config` 的 `search` 设置，`event_search` 可按事件 ID 覆盖。单事件和多事件使用同一接口，批量定位内部按最多 128 个事件的窗口合并 ONNX 推理。
 - 每条结果含 `id` 和 `metadata`。成功时还有位置、误差椭球、台站数、各台逐相走时误差及 Z 排除信息。坏事件在对应行返回 `error`。[台站文件](examples/stations.jsonl) · [事件文件](examples/events.jsonl) · [已发布的 100 事件结果](examples/hf-synthetic/result.jsonl)
 
-## 再训练和旧检查点导出
+## 从速度结构训练和导出走时模型
 
-Python 仅用于训练、验证和导出。以 Python 3.12 为例：
+Python 用于生成走时标签、训练和导出。定位时加载同目录下的 `.model.json` 和 `.onnx`。以 Python 3.12 为例。
 
 ```bash
 python3.12 -m venv .venv
@@ -96,14 +96,15 @@ pip install -r tools/requirements.txt
 
 for preset in ak135 iasp91 prem; do
   python tools/sample_presets.py "$preset" ".cache/$preset.npz" --backend obspy
-  python tools/train_preset.py ".cache/$preset.npz" --output models
+  python tools/train_preset.py ".cache/$preset.npz" --output .cache/retrained
 done
 
-python tools/export_legacy.py /path/to/time.v1.0.pt models/time.v1.0.onnx
-python tools/export_legacy.py /path/to/time.real.v1.0.pt models/regional-hybrid.onnx \
-  --combine /path/to/time.real.pnsn.switch.v1.1.pt
+python tools/sample_grid.py velocity.npz .cache/grid-pairs.npz --geometry geometry.json
+python tools/train_grid.py train .cache/grid-pairs.npz --output .cache/retrained --device cpu
+
+build/seismicx-locate --model-config .cache/retrained/velocity.model.json --info
 ```
 
-要使用发布模型的标签后端，请安装 SeismicX CUDA TauP 的 Linux x86-64 / CPython 3.13 wheel，并在采样命令中将 `--backend obspy` 改为 `--backend seismicx-cuda --device cuda:0`。发布模型使用 PyTorch 2.10.0+cu128、ObsPy 1.4.2 和 NumPy 2.2.6，可用 `train_preset.py --device cuda:0` 复现训练设备设置。 [CUDA TauP 下载](https://github.com/cangyeone/seismicx-grtm-community/releases/tag/cuda-taup-v0.1.0)
+一维流程支持自定义 `.nd`、`.tvel` 和 TauP `.npz`，输出 P、S、Pg、Sg、Pn、Sn。三维流程接受规则 Vp/Vs 网格，通过 FMM 生成 P/S 首波标签。两条流程均可保存检查点并重新导出。模型 JSON 记录投影、可用范围、震相顺序和各相在留出集上的走时 MAE。[训练、重导出和旧检查点转换](docs/user-guide.zh-CN.md#8-采样训练与重新导出)
 
-采样也接受用 ObsPy 从自定义层状速度剖面构建的 TauP `.npz`。自定义剖面应包含地表 P/S 速度、可计算的地壳支和莫霍面首波。
+一维采样可切换到 SeismicX CUDA TauP 后端。训练设备独立选择，可传 `--device cuda:0` 或 `--device mps`。[CUDA TauP 下载](https://github.com/cangyeone/seismicx-grtm-community/releases/tag/cuda-taup-v0.1.0)

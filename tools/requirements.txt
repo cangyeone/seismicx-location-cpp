@@ -3,5 +3,6 @@ numpy>=2.1,<2.3; python_version >= "3.13"
 obspy==1.4.2
 onnx>=1.17,<2
 onnxruntime>=1.20,<2
+scikit-fmm>=2023.4.2
 setuptools<81
 torch>=2.5,<3

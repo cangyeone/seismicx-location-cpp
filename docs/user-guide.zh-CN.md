@@ -254,6 +254,7 @@ C++ 边读边处理，每个窗口最多 128 个事件。定位器交错取出�
 | `domain.longitude_deg`、`domain.latitude_deg` | 可选，经纬度覆盖范围，同时筛选震源和台站。经度若下限大于上限，表示跨越日界线，例如 `[170, -170]` |
 | `domain.source_depth_km`、`domain.station_depth_km` | 震源深度和可选的台站埋深范围，单位 km，向下为正 |
 | `domain.projected_xy_limit_km` | 可选的投影平面矩形范围。用于原实测检查点，要求震源和台站均满足 `abs(X)`、`abs(Y)` 不超过该值 |
+| `domain.projected_x_km`、`domain.projected_y_km` | 投影后的 X、Y 范围，单位 km，适用于按投影坐标训练的三维模型。分别检查震源和台站 |
 | `travel_time_error_s.mae`、`travel_time_error_s.phase_mae` | 总体和各相走时 MAE，单位秒。层状模型取海平台站留出测试，总体按各相可对比样本数加权。缺少可信数值时填 `null` |
 
 模型描述可以把 ONNX 自带的适用范围收紧，已有的边界继续生效。例如可以同时限制震中距、经纬度和深度。层状模型用与 TauP 一致的球面大圆弧长检查震中距，使用椭球投影的其他模型按 WGS84 地表距离检查。
@@ -397,9 +398,75 @@ build/seismicx-locate --models-dir .cache/retrained --preset ak135 --info
 
 要使用发布模型的采样后端，在支持的 Linux x86-64 和 CPython 3.13 环境中安装 SeismicX CUDA TauP 0.1.0 wheel。采样使用 `--backend seismicx-cuda --device cuda:0`，训练可独立选择 `--device cuda:0`。发布模型使用 PyTorch 2.10.0+cu128、ObsPy 1.4.2 和 NumPy 2.2.6。两个后端使用同一采样布局，环境和设备不同可能影响复现权重的数值。[SeismicX CUDA TauP 下载](https://github.com/cangyeone/seismicx-grtm-community/releases/tag/cuda-taup-v0.1.0)
 
-每次训练输出三个 ONNX 坐标版本及各自的 `.model.json`，同时生成一份 `.validation.json`。导出时检查 ONNX 图，并对照 PyTorch 结果验证可达性和走时数值。自定义层状速度剖面可先用 ObsPy 构建成 TauP `.npz`，将其路径传给 `sample_presets.py`。剖面应包含地表 P/S 速度，并根据所需震相提供可追踪的地壳支和莫霍面首波。[采样脚本](../tools/sample_presets.py) · [训练脚本](../tools/train_preset.py)
+每次训练默认导出原始经纬度、球面 AEQD km、球面 AEQD m 三个坐标版本及各自的 `.model.json`，同时生成一份 `.validation.json`。各版本共用同一套二维网络权重。导出时检查 ONNX 图，并对照 PyTorch 结果验证可达性和走时数值。[采样脚本](../tools/sample_presets.py) · [训练脚本](../tools/train_preset.py)
 
-### 8.2 导出原 PyTorch 检查点
+自定义层状剖面可直接传入 TauP 的 `.nd` 或 `.tvel`，也可传入已构建的 TauP `.npz`。剖面的深度单位为 km，Vp、Vs 的单位为 km/s。用完整球状模型的最后一行指定球体半径，地表应有正的 P/S 速度。需要 Pg/Sg、Pn/Sn 时，剖面要包含能产生相应射线的地壳和莫霍面。留出集无可对比射线时，模型 JSON 对应相位的误差为 `null`。[ObsPy 自定义 TauP 模型](https://docs.obspy.org/packages/obspy.taup.html#building-custom-models)
+
+```bash
+python tools/sample_presets.py velocity.nd .cache/region-1d.npz \
+  --name region-1d --backend obspy \
+  --max-distance-km 300 --max-source-depth-km 30 \
+  --distance-step-km 1 --depth-step-km 0.25
+python tools/train_preset.py .cache/region-1d.npz \
+  --output .cache/retrained --checkpoint .cache/region-1d.pt \
+  --projection aeqd-km --center 102.5 27.5 --device cpu
+build/seismicx-locate --model-config .cache/retrained/region-1d-aeqd-km.model.json --info
+```
+
+可以用同一检查点和原采样文件重新导出其他投影。
+
+```bash
+python tools/train_preset.py .cache/region-1d.npz \
+  --from-checkpoint .cache/region-1d.pt --output .cache/retrained \
+  --projection geographic
+```
+
+### 8.2 三维速度结构训练
+
+准备直角坐标系中的规则速度网格。三条轴可有不同间距，每条轴需等间距。支持两种格式。
+
+| 输入 | 约定 |
+|---|---|
+| `velocity.npz` | `x_km`、`y_km`、`z_km` 为一维坐标轴。三轴各至少三个节点。`vp`、`vs` 是 `[Nz, Ny, Nx]` 数组，单位 km/s |
+| `velocity.csv` | 表头为 `x_km,y_km,depth_km,vp_km_s,vs_km_s`，每个规则网格节点出现一次，行顺序任意 |
+
+网格坐标和训练域始终用 km，深度向下为正，台站高程字段以 m 输入定位器。定位器按 `projection.units` 把三维坐标传给 ONNX。投影必须对应构建网格时使用的坐标系。支持 WGS84 AEQD，也支持 `{"type":"proj","crs":"EPSG:32648","units":"m"}` 一类的投影 CRS。经纬度速度剖面可以先用 `bayesloc build-grid` 重采样到规则 AEQD 网格，生成的 NPZ 包含 `geometry_json`，可直接用于三维采样。[经纬度剖面重采样](https://github.com/cangyeone/bayes_location/blob/00f18c4b65412fe559ba9eef68bfb1ee0933ab06/bayesloc/velocity.py)
+
+没有内嵌 `geometry_json` 时，单独提供 `geometry.json`。以下示例的坐标范围需要与速度网格匹配。
+
+```json
+{
+  "projection": {"type": "aeqd", "units": "km", "lon0": 102.5, "lat0": 27.5},
+  "source_bounds_km": [[-30, 30], [-25, 25], [0, 25]],
+  "receiver_bounds_km": [[-30, 30], [-25, 25], [0, 0]],
+  "vertical_datum": "mean_sea_level"
+}
+```
+
+每组范围依次是 X、Y 和 Z。源和台站的范围可独立设置。示例把台站放在 `z=0` 层，对应零高程台站。若需计算实际的台站高程，网格和台站深度范围应覆盖这些位置，例如高程 1 km 对应 `z=-1` km。采样使用所选范围内的实际网格节点。留出集与训练集采用不同震源节点。
+
+```bash
+python tools/sample_grid.py velocity.npz .cache/region-3d.npz \
+  --name region-3d --geometry geometry.json \
+  --train-sources 512 --validation-sources 96 --receivers-per-source 128
+python tools/train_grid.py train .cache/region-3d.npz \
+  --output .cache/retrained --epochs 160 --device cpu
+build/seismicx-locate --model-config .cache/retrained/region-3d.model.json --info
+```
+
+三维采样用 CPU 的 `scikit-fmm` 分别解 Vp、Vs 的首波程函方程，每个震源在网格节点设置零走时。网络保留震源和台站的绝对三维位置与相对位移，以学习横向速度变化。FMM 标签是 P、S 首波，带分支标识的 Pg/Sg/Pn/Sn 可用一维 TauP 流程生成。训练设备可选 `cpu`、`cuda:0` 或 `mps`，由 PyTorch 环境决定。[FMM 接口](https://scikit-fmm.readthedocs.io/en/master/) · [三维采样脚本](../tools/sample_grid.py) · [三维训练脚本](../tools/train_grid.py)
+
+三维训练保存 `region-3d.pt`、`region-3d.onnx`、`region-3d.model.json` 和 `region-3d.validation.json`。部署需要 ONNX 与模型 JSON。模型 JSON 记录投影、投影平面覆盖范围、源深和台站深度范围，以及留出集逐相 MAE。ONNX 内部也检查震源和台站各自的训练范围。训练检查点保留独立留出样本，支持独立重导出。
+
+```bash
+python tools/train_grid.py export .cache/retrained/region-3d.pt \
+  .cache/exported/region-3d.onnx
+build/seismicx-locate --model-config .cache/exported/region-3d.model.json \
+  --device cpu --locator-config examples/locator-options.json \
+  --stations stations.jsonl --events events.jsonl > result.jsonl
+```
+
+### 8.3 导出原 PyTorch 检查点
 
 发布仓库已提供原检查点的 ONNX 版本。重新导出需要源 `.pt` 文件，以及其中的模型权重和投影元数据。
 

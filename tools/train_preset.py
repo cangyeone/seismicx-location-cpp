@@ -1,5 +1,6 @@
 """Train a 2D travel-time network and fuse the 3D-to-2D geometry into ONNX."""
 import argparse
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
@@ -171,31 +172,64 @@ def main():
     parser.add_argument("--threads", type=int, default=2)
     parser.add_argument("--device", default="cpu", help="PyTorch training device, e.g. cuda:0")
     parser.add_argument("--seed", type=int, default=822)
+    parser.add_argument("--projection", action="append", choices=("geographic", "aeqd-km", "aeqd-m"),
+                        help="export selected variants; defaults to all three")
+    parser.add_argument("--center", type=float, nargs=2, default=(102.5, 27.5), metavar=("LON", "LAT"),
+                        help="AEQD projection center")
+    checkpoint_options = parser.add_mutually_exclusive_group()
+    checkpoint_options.add_argument("--checkpoint", type=Path, help="also save the trained 2-D network")
+    checkpoint_options.add_argument("--from-checkpoint", type=Path, help="export saved weights using the same samples NPZ")
     args = parser.parse_args()
+    if min(args.epochs, args.threads) < 1 or not (-180 <= args.center[0] <= 180 and -90 <= args.center[1] <= 90):
+        parser.error("epochs and threads must be positive, and center must contain valid longitude and latitude")
+    if args.checkpoint and args.checkpoint.resolve() == args.samples.resolve():
+        parser.error("write the checkpoint to a different file than the samples")
     torch.set_num_threads(args.threads)
-    with np.load(args.samples) as archive:
+    with np.load(args.samples, allow_pickle=False) as archive:
         data = dict(archive.items())
     name, radius = str(data["model"]), float(data["radius"])
+    if not name or Path(name).name != name or name in (".", ".."):
+        raise ValueError("model name must be a filename stem")
     depth, distance = data["depth_grid"], data["distance_grid"]
-    depth_rows = np.searchsorted(data["train_source"][:, 0, 2], depth)
+    sampled_depth = data["train_source"][:, 0, 2]
+    depth_rows = np.searchsorted(sampled_depth, depth.astype(sampled_depth.dtype))
     support = np.isfinite(data["train_times"][depth_rows, :len(distance)])
-    net = fit(data, args.epochs, args.seed, torch.device(args.device))
+    if args.checkpoint or args.from_checkpoint:
+        digest = sha256(args.samples.read_bytes()).hexdigest()
+    if args.from_checkpoint:
+        saved = torch.load(args.from_checkpoint, map_location="cpu", weights_only=True)
+        if saved["format"] != "seismicx-taup-2d-v1" or saved["sample_sha256"] != digest:
+            raise ValueError("the checkpoint requires the original samples NPZ")
+        state = saved["state"]
+        net = TravelTime2D(float(distance[-1]), float(depth[-1]), state["slopes"], data["surface_velocity"])
+        net.load_state_dict(state)
+        seed, epochs = saved["seed"], saved["epochs"]
+    else:
+        seed, epochs = args.seed, args.epochs
+        net = fit(data, epochs, seed, torch.device(args.device))
+        if args.checkpoint:
+            args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
+            torch.save({"format": "seismicx-taup-2d-v1", "sample_sha256": digest,
+                        "state": net.state_dict(), "epochs": epochs, "seed": seed}, args.checkpoint)
     source, station = (data["test_" + key].reshape(-1, 3) for key in ("source", "station"))
     truth = data["test_times"].reshape(-1, len(PHASES))
     buried = data["test_buried_station"].reshape(-1, 3)
     buried_truth = data["test_buried_times"].reshape(-1, len(PHASES))
     report = {"model": name, "label_solver": str(data["backend"]), "sampling_seed": int(data["seed"]),
-              "training_seed": args.seed, "epochs": args.epochs, "training_pairs": int(data["train_distance"].size),
+              "training_seed": seed, "epochs": epochs, "training_pairs": int(data["train_distance"].size),
               "held_out_pairs": len(source), "distance_km": [0, float(distance[-1])],
-              "source_depth_km": [0, float(depth[-1])], "buried_receiver_depth_km": [0.15, 1.0],
+              "source_depth_km": [0, float(depth[-1])],
+              "buried_receiver_depth_km": [float(buried[:, 2].min()), float(buried[:, 2].max())],
               "variants": {}}
-    for units in ("degrees", "km", "m"):
+    variants = dict.fromkeys(args.projection or ("geographic", "aeqd-km", "aeqd-m"))
+    for variant in variants:
+        units = {"geographic": "degrees", "aeqd-km": "km", "aeqd-m": "m"}[variant]
         projection = {"type": "geographic", "units": units}
         points = source, station
         buried_points = source, buried
         suffix = ""
         if units != "degrees":
-            lon0, lat0 = 102.5, 27.5
+            lon0, lat0 = args.center
             projection = {"type": "aeqd", "units": units, "lon0": lon0, "lat0": lat0, "radius_km": radius}
             points = tuple(spherical_aeqd(p, radius, lon0, lat0, units) for p in points)
             buried_points = points[0], spherical_aeqd(buried, radius, lon0, lat0, units)

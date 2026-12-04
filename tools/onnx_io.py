@@ -1,6 +1,7 @@
 """ONNX ABI shared by the checkpoint exporter and TauP trainer."""
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import onnx
 import onnxruntime as ort
@@ -15,6 +16,14 @@ def export(model, path, metadata, check_inputs):
     inputs = tuple(torch.as_tensor(a, dtype=torch.float32) for a in check_inputs)
     with torch.inference_mode():
         expected = model(*inputs).numpy()
+    with TemporaryDirectory(dir=path.parent) as folder:
+        candidate = Path(folder) / path.name
+        parity = checked_export(model, candidate, metadata, inputs, expected)
+        candidate.replace(path)
+    return parity
+
+
+def checked_export(model, path, metadata, inputs, expected):
     torch.onnx.export(
         model, inputs, path, dynamo=False, opset_version=17,
         input_names=["source", "station"], output_names=["travel_time_s"],
@@ -30,14 +39,15 @@ def export(model, path, metadata, check_inputs):
     feed = dict(zip(("source", "station"), (a.numpy() for a in inputs)))
     actual = session.run(None, feed)[0]
     np.testing.assert_array_equal(actual < 0, expected < 0)
-    np.testing.assert_allclose(actual, expected, atol=0.002, rtol=2e-5)
+    np.testing.assert_allclose(actual, expected, atol=0.002, rtol=2e-5, equal_nan=False)
     return float(np.max(np.abs(actual - expected)))
 
 
 def write_model_descriptor(path, metadata, phase_metrics=None):
     """Write the model contract consumed by the locator, beside the ONNX."""
     path = Path(path)
-    domain = {field: metadata[field] for field in ("distance_km", "source_depth_km", "station_depth_km")
+    domain = {field: metadata[field] for field in (
+        "distance_km", "source_depth_km", "station_depth_km", "projected_x_km", "projected_y_km")
               if field in metadata}
     if "training_xy_km_limit" in metadata:
         domain["projected_xy_limit_km"] = metadata["training_xy_km_limit"]
