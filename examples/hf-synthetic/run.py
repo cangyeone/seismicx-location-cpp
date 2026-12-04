@@ -74,15 +74,21 @@ def select(events, count):
     return [eligible[(2 * i + 1) * len(eligible) // (2 * count)] for i in range(count)]
 
 
-def write_request(path, events):
-    with path.open("w") as output:
-        output.write('{"operation":"locate_batch","events":[\n')
-        for i, event in enumerate(events):
-            row = {"id": event.id, "stations": list(event.stations.values()), "picks": event.picks}
-            if i:
-                output.write(",\n")
-            output.write(json.dumps(row, separators=(",", ":"), allow_nan=False))
-        output.write("\n]}\n")
+def write_jsonl(path, records):
+    with path.open("w", encoding="utf-8") as output:
+        for row in records:
+            output.write(json.dumps(row, separators=(",", ":"), allow_nan=False) + "\n")
+
+
+def write_inputs(stations_path, events_path, events):
+    catalog = {}
+    for event in events:
+        for station_id, station in event.stations.items():
+            if catalog.setdefault(station_id, station) != station:
+                raise ValueError(f"inconsistent catalog coordinates for station {station_id}")
+    write_jsonl(stations_path, catalog.values())
+    write_jsonl(events_path, ({"id": event.id, "picks": event.picks} for event in events))
+    return len(catalog)
 
 
 def horizontal_km(a, b):
@@ -92,8 +98,14 @@ def horizontal_km(a, b):
     return 2 * 6371 * math.asin(math.sqrt(min(1.0, hav)))
 
 
-def compare(events, response, elapsed):
-    actual = response["events"]
+def compare(events, actual, elapsed):
+    metadata = actual[0]["metadata"]
+    windows = {row["metadata"]["inference"]["window"]: row["metadata"]["inference"] for row in actual}
+    inference = {key: sum(window[key] for window in windows.values())
+                 for key in ("runs", "mixed_event_runs", "z_refit_runs", "diagnostic_runs")}
+    inference.update({"max_rows": max(window["max_rows"] for window in windows.values()),
+                      "event_windows": len(windows),
+                      "max_active_events": max(window["active_events"] for window in windows.values())})
     if [row["id"] for row in actual] != [event.id for event in events]:
         raise ValueError("response event IDs or order do not match the request")
     errors, rows = [], []
@@ -119,13 +131,13 @@ def compare(events, response, elapsed):
     measured = [row for row in rows if "located" in row]
     return {"source": {"url": SOURCE_URL, "revision": REVISION, "sha256": SOURCE_SHA256,
                        "utc_baseline": UTC_BASE.isoformat()},
-            "model": response["model"], "device": response["device"],
+            "model": metadata["model"], "device": metadata["device"],
             "requested_events": len(events), "located_events": len(errors),
             "failed_events": len(events) - len(errors), "input_picks": sum(len(e.picks) for e in events),
             "z_excluded_picks": sum(row["z_excluded_picks"] for row in measured),
             "ellipsoid_events": sum(row["has_error_ellipsoid"] for row in measured),
             "median_used_stations": statistics.median(row["used_station_count"] for row in measured) if measured else None,
-            "inference": response["inference"], "elapsed_s": round(elapsed, 3),
+            "inference": inference, "elapsed_s": round(elapsed, 3),
             "errors_over_located_events": aggregate, "events": rows}
 
 
@@ -135,21 +147,26 @@ def main():
     parser.add_argument("--out-dir", type=Path, default=REPO / ".cache/hf-synthetic")
     parser.add_argument("--locator", type=Path, default=REPO / "build/seismicx-locate")
     parser.add_argument("--device", default="cpu")
-    parser.add_argument("--count", type=int, default=1000)
+    parser.add_argument("--count", type=int, default=100)
     args = parser.parse_args()
     events = select(read_events(args.source), args.count)
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    request = args.out_dir / "request.json"
-    output = args.out_dir / "result.json"
-    write_request(request, events)
-    print(f"Prepared {len(events)} events in one JSON at {request}", flush=True)
+    stations = args.out_dir / "stations.jsonl"
+    picks = args.out_dir / "events.jsonl"
+    output = args.out_dir / "result.jsonl"
+    count = write_inputs(stations, picks, events)
+    print(f"Prepared {len(events)} events and {count} unique stations in {args.out_dir}", flush=True)
     command = [str(args.locator.resolve()), "--model-config", str(REPO / "models/time.v1.0.model.json"),
                "--locator-config", str(Path(__file__).with_name("locator-options.json")),
-               "--device", args.device, "--input", str(request)]
+               "--device", args.device, "--stations", str(stations), "--events", str(picks)]
     start = time.perf_counter()
-    with output.open("w") as stream, (args.out_dir / "locator.log").open("w") as log:
+    with output.open("w", encoding="utf-8") as stream, (args.out_dir / "locator.log").open("w") as log:
         subprocess.run(command, stdout=stream, stderr=log, check=True)
-    result = compare(events, json.loads(output.read_text()), time.perf_counter() - start)
+    elapsed = time.perf_counter() - start
+    with output.open(encoding="utf-8") as stream:
+        result = compare(events, [json.loads(line) for line in stream], elapsed)
+    result["unique_input_stations"] = count
+    result["inputs_sha256"] = {path.name: sha256(path.read_bytes()).hexdigest() for path in (stations, picks)}
     report = args.out_dir / "comparison.json"
     report.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     print(json.dumps({key: value for key, value in result.items() if key not in {"events", "source"}}, indent=2))

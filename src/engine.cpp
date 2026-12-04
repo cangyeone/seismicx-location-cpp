@@ -213,20 +213,29 @@ struct Station {
 
 using Stations = std::vector<Station>;
 
-Stations read_stations(const Json& request, const Model& model) {
+struct StationCatalog {
+    Stations stations;
+    std::unordered_map<std::string, std::size_t> index;
+
+    void add(const Json& row, const Model& model) {
+        const auto id = row.at("id").get<std::string>();
+        if (id.empty()) throw std::invalid_argument("station ID must be nonempty");
+        const auto position = point(row, false);
+        if (!index.emplace(id, stations.size()).second) {
+            throw std::invalid_argument("duplicate station ID: " + id);
+        }
+        stations.push_back({id, position, model.coordinates(position, false)});
+    }
+};
+
+StationCatalog read_stations(const Json& request, const Model& model) {
     const auto& rows = request.at("stations");
     if (!rows.is_array() || rows.empty() || rows.size() > 4096) {
         throw std::invalid_argument("stations must be an array with 1 to 4096 entries");
     }
-    Stations stations;
-    std::set<std::string> ids;
-    for (const auto& row : rows) {
-        const auto id = row.at("id").get<std::string>();
-        if (id.empty() || !ids.insert(id).second) throw std::invalid_argument("station IDs must be nonempty and unique");
-        const auto position = point(row, false);
-        stations.push_back({id, position, model.coordinates(position, false)});
-    }
-    return stations;
+    StationCatalog catalog;
+    for (const auto& row : rows) catalog.add(row, model);
+    return catalog;
 }
 
 const char* pair_issue(Point source, const Station& station, const Model& model) {
@@ -276,17 +285,17 @@ std::vector<std::size_t> phase_choices(const Model& model, const std::optional<s
     return result;
 }
 
-std::vector<Pick> read_picks(const Json& request, const Stations& stations, const Model& model, bool locating) {
+std::vector<Pick> read_picks(const Json& request, const StationCatalog& catalog,
+                             const Model& model, bool locating) {
     const auto& rows = request.at("picks");
     if (!rows.is_array() || rows.empty() || rows.size() > (locating ? 512u : 8192u)) {
         throw std::invalid_argument("picks is empty or exceeds the maximum batch size");
     }
-    std::unordered_map<std::string, std::size_t> index;
-    for (std::size_t i = 0; i < stations.size(); ++i) index.emplace(stations[i].id, i);
     std::vector<Pick> picks;
     for (const auto& row : rows) {
         const auto key = row.at("station_id").get<std::string>();
-        if (!index.contains(key)) throw std::invalid_argument("unknown station_id: " + key);
+        const auto station = catalog.index.find(key);
+        if (station == catalog.index.end()) throw std::invalid_argument("unknown station_id: " + key);
         std::optional<std::string> phase;
         if (row.contains("phase") && !row.at("phase").is_null()) phase = row.at("phase").get<std::string>();
         const bool relative = row.contains("travel_time_s");
@@ -300,7 +309,7 @@ std::vector<Pick> read_picks(const Json& request, const Stations& stations, cons
         if (locating && !time) throw std::invalid_argument("locate requires time or travel_time_s for each pick");
         const double sigma = optional_number(row, "sigma_s", 0.5);
         if (sigma < 0.001 || sigma > 60) throw std::invalid_argument("sigma_s must be within [0.001, 60]");
-        picks.push_back({index.at(key), phase, phase_choices(model, phase, locating), time, relative, sigma,
+        picks.push_back({station->second, phase, phase_choices(model, phase, locating), time, relative, sigma,
                          row.contains("id") ? row.at("id") : Json(nullptr)});
     }
     return picks;
@@ -345,7 +354,8 @@ Json arrival(const Match& match, const Model& model, std::optional<double> origi
     return result;
 }
 
-Json predict(const Json& request, const Stations& stations, const Model& model) {
+Json predict(const Json& request, const StationCatalog& catalog, const Model& model) {
+    const auto& stations = catalog.stations;
     const auto& event = request.at("event");
     const auto position = point(event, true);
     const auto source = model.coordinates(position, true);
@@ -377,7 +387,7 @@ Json predict(const Json& request, const Stations& stations, const Model& model) 
     Json rows = Json::array();
     if (request.contains("picks")) {
         if (request.contains("phases")) throw std::invalid_argument("provide picks or phases");
-        for (const auto& pick : read_picks(request, stations, model, false)) {
+        for (const auto& pick : read_picks(request, catalog, model, false)) {
             auto obs = pick.time;
             if (obs && !pick.relative) {
                 if (!origin) throw std::invalid_argument("timestamped prediction picks require event origin_time");
@@ -758,9 +768,10 @@ Json LocationSearch::result(const Model& model) const {
     return result;
 }
 
-LocationSearch prepare_search(const Json& request, const Stations& all_stations, const Model& model,
+LocationSearch prepare_search(const Json& request, const StationCatalog& catalog, const Model& model,
                               const SearchOptions& options) {
-    auto picks = read_picks(request, all_stations, model, true);
+    const auto& all_stations = catalog.stations;
+    auto picks = read_picks(request, catalog, model, true);
     std::set<std::size_t> used, eligible;
     bool unknown_phase = false;
     const bool relative = picks.front().relative;
@@ -774,11 +785,12 @@ LocationSearch prepare_search(const Json& request, const Stations& all_stations,
     }
     if (used.size() < 4) throw std::invalid_argument("locate requires picks at four or more distinct stations");
     Stations stations;
-    std::vector<std::size_t> station_map(all_stations.size());
+    std::unordered_map<std::size_t, std::size_t> station_map;
+    station_map.reserve(used.size());
     std::map<std::pair<double, double>, std::size_t> station_locations;
     std::set<std::size_t> eligible_locations;
     for (auto i : used) {
-        station_map[i] = stations.size();
+        station_map.emplace(i, stations.size());
         stations.push_back(all_stations[i]);
         const auto& p = all_stations[i].position;
         const auto position_key = std::pair{p.lat, std::abs(p.lat) == 90 ? 0 : (p.lon == 180 ? -180 : p.lon)};
@@ -791,7 +803,7 @@ LocationSearch prepare_search(const Json& request, const Stations& all_stations,
     if (station_locations.size() < 4) throw std::invalid_argument("locate requires four or more distinct station locations");
     for (auto& pick : picks) {
         *pick.time -= time_base;
-        pick.station = station_map[pick.station];
+        pick.station = station_map.at(pick.station);
     }
 
     const Json config = options.search_for(request);
@@ -1117,16 +1129,68 @@ InferenceStats complete_searches(std::span<LocationSearch* const> searches, cons
     return stats;
 }
 
-Json locate(const Json& request, const Stations& stations, const Model& model, const SearchOptions& options) {
-    auto search = prepare_search(request, stations, model, options);
+Json locate(const Json& request, const StationCatalog& catalog, const Model& model, const SearchOptions& options) {
+    auto search = prepare_search(request, catalog, model, options);
     const std::array searches{&search};
     complete_searches(searches, model, options);
     return search.result(model);
 }
 
+constexpr std::size_t event_window = 128;
+
+struct BatchEvent {
+    std::size_t input_line = 0;
+    Json id;
+    std::optional<LocationSearch> search;
+    Json result;
+};
+
+void prepare_batch_event(BatchEvent& entry, const Json& event, const StationCatalog& catalog,
+                         const Model& model, const SearchOptions& options, bool allow_inline_stations) {
+    try {
+        if (!event.is_object()) throw std::invalid_argument("each batch event must be an object");
+        if (event.contains("id")) entry.id = event.at("id");
+        if (event.contains("stations")) {
+            if (!allow_inline_stations) throw std::invalid_argument("stations belong in the station catalog");
+            entry.search.emplace(prepare_search(event, read_stations(event, model), model, options));
+        } else {
+            if (catalog.stations.empty()) throw std::invalid_argument("provide batch or event stations");
+            entry.search.emplace(prepare_search(event, catalog, model, options));
+        }
+    } catch (const std::exception& error) {
+        entry.result = {{"error", error.what()}};
+    }
+}
+
+InferenceStats solve_batch_window(std::span<BatchEvent> entries, const Model& model,
+                                  const SearchOptions& options, std::size_t& active_events) {
+    std::vector<LocationSearch*> searches;
+    searches.reserve(entries.size());
+    for (auto& entry : entries) {
+        if (entry.search) searches.push_back(&*entry.search);
+    }
+    active_events = searches.size();
+    const auto stats = complete_searches(searches, model, options);
+    for (auto& entry : entries) {
+        if (entry.search) {
+            try {
+                entry.result = entry.search->result(model);
+            } catch (const std::exception& error) {
+                entry.result = {{"error", error.what()}};
+            }
+        }
+        if (!entry.id.is_null()) entry.result["id"] = std::move(entry.id);
+    }
+    return stats;
+}
+
+Json inference_json(const InferenceStats& stats) {
+    return {{"runs", stats.runs}, {"mixed_event_runs", stats.mixed_event_runs}, {"max_rows", stats.max_rows},
+            {"z_refit_runs", stats.z_refit_runs}, {"diagnostic_runs", stats.diagnostic_runs}};
+}
+
 Json locate_batch(const Json& request, const Model& model, const SearchOptions& options) {
     constexpr std::size_t max_events = 1000;
-    constexpr std::size_t event_window = 128;
     if (request.contains("search")) {
         throw std::invalid_argument("move search from the pick JSON to --locator-config");
     }
@@ -1134,12 +1198,7 @@ Json locate_batch(const Json& request, const Model& model, const SearchOptions& 
     if (!events.is_array() || events.empty() || events.size() > max_events) {
         throw std::invalid_argument("events must be an array with 1 to 1000 entries");
     }
-    const auto common_stations = request.contains("stations") ? read_stations(request, model) : Stations{};
-    struct BatchEvent {
-        Json id;
-        std::optional<LocationSearch> search;
-        Json result;
-    };
+    const auto catalog = request.contains("stations") ? read_stations(request, model) : StationCatalog{};
     Json results = Json::array();
     auto& output = results.get_ref<Json::array_t&>();
     output.reserve(events.size());
@@ -1148,48 +1207,105 @@ Json locate_batch(const Json& request, const Model& model, const SearchOptions& 
     std::size_t max_active_events = 0;
     for (std::size_t begin = 0; begin < events.size(); begin += event_window) {
         const auto end = std::min(begin + event_window, events.size());
-        std::vector<BatchEvent> entries;
-        entries.reserve(end - begin);
-        std::vector<LocationSearch*> searches;
-        searches.reserve(end - begin);
+        std::vector<BatchEvent> entries(end - begin);
         for (std::size_t i = begin; i < end; ++i) {
-            const auto& event = events[i];
-            auto& entry = entries.emplace_back();
-            try {
-                if (!event.is_object()) throw std::invalid_argument("each batch event must be an object");
-                if (event.contains("id")) entry.id = event.at("id");
-                if (event.contains("stations")) {
-                    entry.search.emplace(prepare_search(event, read_stations(event, model), model, options));
-                } else {
-                    if (common_stations.empty()) throw std::invalid_argument("provide batch or event stations");
-                    entry.search.emplace(prepare_search(event, common_stations, model, options));
-                }
-                searches.push_back(&*entry.search);
-            } catch (const std::exception& error) {
-                entry.result = {{"error", error.what()}};
-            }
+            prepare_batch_event(entries[i - begin], events[i], catalog, model, options, true);
         }
-        const auto window_stats = complete_searches(searches, model, options);
+        std::size_t active_events;
+        stats.add(solve_batch_window(entries, model, options, active_events));
         ++windows;
-        max_active_events = std::max(max_active_events, searches.size());
-        stats.add(window_stats);
-        for (auto& entry : entries) {
-            if (entry.search) {
-                try {
-                    entry.result = entry.search->result(model);
-                } catch (const std::exception& error) {
-                    entry.result = {{"error", error.what()}};
-                }
-            }
-            if (!entry.id.is_null()) entry.result["id"] = std::move(entry.id);
-            output.push_back(std::move(entry.result));
+        max_active_events = std::max(max_active_events, active_events);
+        for (auto& entry : entries) output.push_back(std::move(entry.result));
+    }
+    auto report = inference_json(stats);
+    report["event_windows"] = windows;
+    report["max_active_events"] = max_active_events;
+    return {{"events", std::move(results)}, {"inference", std::move(report)}};
+}
+
+bool blank_line(const std::string& line) {
+    return line.find_first_not_of(" \t\r") == std::string::npos;
+}
+
+StationCatalog read_station_jsonl(std::istream& input, const Model& model) {
+    StationCatalog catalog;
+    std::string line;
+    std::size_t line_number = 0;
+    while (std::getline(input, line)) {
+        ++line_number;
+        if (blank_line(line)) continue;
+        try {
+            catalog.add(Json::parse(line), model);
+        } catch (const std::exception& error) {
+            throw std::invalid_argument("station JSONL line " + std::to_string(line_number) + ": " + error.what());
         }
     }
-    return {{"events", std::move(results)},
-            {"inference", {{"runs", stats.runs}, {"mixed_event_runs", stats.mixed_event_runs},
-                           {"max_rows", stats.max_rows}, {"event_windows", windows},
-                           {"max_active_events", max_active_events}, {"z_refit_runs", stats.z_refit_runs},
-                           {"diagnostic_runs", stats.diagnostic_runs}}}};
+    if (!input.eof() || input.bad()) throw std::runtime_error("could not read station JSONL");
+    if (catalog.stations.empty()) throw std::invalid_argument("station JSONL contains no stations");
+    return catalog;
+}
+
+std::string event_id_key(const Json& id) {
+    if (id.is_number_integer()) return id.dump();
+    if (id.is_string()) {
+        auto value = id.get<std::string>();
+        if (!value.empty()) return value;
+    }
+    throw std::invalid_argument("event id must be a nonempty string or an integer");
+}
+
+void write_location_jsonl(std::istream& input, std::ostream& output, const StationCatalog& catalog,
+                          const Model& model, const SearchOptions& options) {
+    const auto& metadata = model.metadata();
+    const Json common_metadata{{"schema_version", 1}, {"model", metadata.at("name")},
+                               {"onnx", metadata.at("onnx")}, {"device", model.device()},
+                               {"projection", metadata.at("projection")}, {"time_format", "unix_seconds"}};
+    std::vector<BatchEvent> entries;
+    entries.reserve(event_window);
+    std::set<std::string> ids;
+    std::string line;
+    std::size_t line_number = 0;
+    std::size_t window = 0;
+    auto flush = [&] {
+        if (entries.empty()) return;
+        std::size_t active_events;
+        const auto stats = solve_batch_window(entries, model, options, active_events);
+        auto record_metadata = common_metadata;
+        auto report = inference_json(stats);
+        report["window"] = ++window;
+        report["event_count"] = entries.size();
+        report["active_events"] = active_events;
+        record_metadata["inference"] = std::move(report);
+        for (auto& entry : entries) {
+            if (!entry.result.contains("id")) entry.result["id"] = nullptr;
+            record_metadata["input_line"] = entry.input_line;
+            entry.result["metadata"] = record_metadata;
+            output << entry.result.dump(-1, ' ', false, Json::error_handler_t::replace) << '\n';
+        }
+        output.flush();
+        if (!output) throw std::runtime_error("could not write location JSONL");
+        entries.clear();
+    };
+    while (std::getline(input, line)) {
+        ++line_number;
+        if (blank_line(line)) continue;
+        auto& entry = entries.emplace_back();
+        entry.input_line = line_number;
+        try {
+            const auto event = Json::parse(line);
+            if (!event.is_object()) throw std::invalid_argument("each event JSONL record must be an object");
+            const auto key = event_id_key(event.at("id"));
+            entry.id = event.at("id");
+            if (!ids.insert(key).second) throw std::invalid_argument("duplicate event id: " + key);
+            prepare_batch_event(entry, event, catalog, model, options, false);
+        } catch (const std::exception& error) {
+            entry.result = {{"error", error.what()}};
+        }
+        if (entries.size() == event_window) flush();
+    }
+    if (!input.eof() || input.bad()) throw std::runtime_error("could not read event JSONL");
+    flush();
+    if (window == 0) throw std::invalid_argument("event JSONL contains no events");
 }
 
 } // namespace
@@ -1236,6 +1352,11 @@ Json Locator::run(const Json& request) const {
     response["model"] = model.metadata().at("name");
     response["device"] = model.device();
     return response;
+}
+
+void Locator::locate_jsonl(std::istream& stations, std::istream& events, std::ostream& results) const {
+    const auto catalog = read_station_jsonl(stations, impl_->model);
+    write_location_jsonl(events, results, catalog, impl_->model, impl_->options);
 }
 
 std::string Locator::run_json(std::string_view request) const {

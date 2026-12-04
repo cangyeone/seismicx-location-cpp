@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 
 using nlohmann::json;
@@ -240,6 +241,59 @@ int main(int argc, char** argv) {
                 rejected = std::string(e.what()).find("--locator-config") != std::string::npos;
             }
             require(rejected, "an observation file cannot supply the search range");
+        }
+        {
+            std::stringstream station_lines, event_lines, output;
+            for (const auto& station : stations) station_lines << station.dump() << '\n';
+            event_lines << '\n';
+            auto absolute = batch_request.at("events")[0];
+            auto relative = batch_request.at("events")[2];
+            relative.erase("stations");
+            event_lines << absolute.dump() << '\n' << relative.dump() << '\n';
+            auto missing = json{{"id", "missing"}, {"picks", json::array({picks[0]})}};
+            missing["picks"][0]["station_id"] = "UNLISTED";
+            event_lines << missing.dump() << "\n{\n" << absolute.dump() << '\n';
+            event_lines << json{{"id", "inline"}, {"stations", stations}, {"picks", picks}}.dump() << '\n';
+            for (int i = 6; i < 128; ++i) {
+                event_lines << json{{"id", i}, {"picks", json::array({picks[0]})}}.dump() << '\n';
+            }
+            absolute["id"] = "last";
+            event_lines << absolute.dump();
+            locator.locate_jsonl(station_lines, event_lines, output);
+
+            std::vector<json> records;
+            for (std::string line; std::getline(output, line);) records.push_back(json::parse(line));
+            require(records.size() == 129, "JSONL must return one row for each nonempty input line");
+            require(records[0].at("id") == "absolute" && records[1].at("id") == "relative" &&
+                    records.back().at("id") == "last" && records.back().contains("event"),
+                    "JSONL must preserve event order across windows");
+            require(records[0].at("metadata").at("input_line") == 2 &&
+                    records[0].at("metadata").at("model") == "ak135" &&
+                    records[0].at("metadata").at("device") == device &&
+                    records[0].at("metadata").at("inference").at("mixed_event_runs").get<int>() > 0 &&
+                    records.back().at("metadata").at("inference").at("window") == 2,
+                    "JSONL location metadata or actual cross-event batching missing");
+            require(records[2].at("error").get<std::string>().find("UNLISTED") != std::string::npos &&
+                    records[3].at("id").is_null() && records[3].contains("error") &&
+                    records[4].at("error").get<std::string>().find("duplicate") != std::string::npos &&
+                    records[5].at("error").get<std::string>().find("station catalog") != std::string::npos,
+                    "invalid JSONL records must be isolated without losing later events");
+            similar(records[0].at("event").at("longitude"), first.at("event").at("longitude"), 1e-6,
+                    "separate station file changed the location");
+            similar(records[1].at("event").at("latitude"), second.at("event").at("latitude"), 1e-6,
+                    "shared station file changed a second event");
+        }
+        {
+            const auto row = stations[0].dump() + "\n";
+            std::istringstream stations_in(row + row), events_in;
+            std::ostringstream output;
+            bool rejected = false;
+            try {
+                locator.locate_jsonl(stations_in, events_in, output);
+            } catch (const std::invalid_argument& error) {
+                rejected = std::string(error.what()).find("station JSONL line 2: duplicate") != std::string::npos;
+            }
+            require(rejected && output.str().empty(), "duplicate station IDs must fail before locator output");
         }
         const auto& unavailable = first.at("arrivals")[12];
         const auto& late = first.at("arrivals")[13];

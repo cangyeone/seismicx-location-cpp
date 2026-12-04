@@ -1,6 +1,6 @@
 # SeismicX Location C++ 使用与模型说明
 
-SeismicX Location C++ 用于批量计算震源到台站的走时，也可以用多个台站的到时估计地震的震中、震源深度和发震时刻。单个文件可包含多个事件，多个事件的候选震源可以合并到同一次 ONNX 推理批次。接入时提供模型描述 JSON 和观测请求 JSON，定位参数 JSON 可选。观测请求统一使用经纬度，程序核对模型描述与 ONNX 的坐标约定后转换震源和台站。
+SeismicX Location C++ 用于批量计算震源到台站的走时，也可以用多个台站的到时估计地震的震中、震源深度和发震时刻。单个文件可包含多个事件，多个事件的候选震源可以合并到同一次 ONNX 推理批次。定位时提供台站目录 JSONL 和事件拾取 JSONL，再选择模型描述 JSON。定位参数 JSON 可选。程序核对模型描述与 ONNX 的坐标约定后转换震源和台站，输出一行一个事件。
 
 ## 1. 从数据选择操作
 
@@ -8,12 +8,12 @@ SeismicX Location C++ 用于批量计算震源到台站的走时，也可以用�
 |---|---|---|
 | 已知震源经纬度和深度，只想看台站各相走时 | `predict`，用 `phases` 选相，或按台站传入 `picks` | 各相走时和可达性 |
 | 已知震源和发震时刻，想核对观测到时 | `predict`，传 `event.origin_time` 和带 `time` 的 `picks` | 预测到时、匹配震相、观测减预测残差 |
-| 已有关联到同一事件的台站到时，想估计位置和发震时刻 | `locate`，在各拾取中传 `time` | 事件坐标、发震时刻、逐条残差 |
-| 已知各拾取相对发震时刻的走时，想只反演位置 | `locate`，在各拾取中传 `travel_time_s` | 事件坐标、逐条残差 |
-| 已把同一份目录中的拾取按事件分组，想同时定位多次地震 | `locate_batch`，传入 `events[]` | 一个 JSON 中按事件分组的位置、台站误差与震相排除状态 |
+| 已有关联到同一事件的台站到时，想估计位置和发震时刻 | 两份 JSONL，事件文件只有一条记录 | 事件坐标、发震时刻、逐条残差 |
+| 已知各拾取相对发震时刻的走时，想只反演位置 | 两份 JSONL，在各拾取中传 `travel_time_s` | 事件坐标、逐条残差 |
+| 已把同一份目录中的拾取按事件分组，想同时定位多次地震 | 两份 JSONL，事件文件每行一个事件 | 按事件逐行输出的位置、台站误差与震相排除状态 |
 | 想核对 ONNX 的相序、投影、适用范围和设备 | `--info` 或 `{"operation":"info"}` | 模型元数据 |
 
-`locate` 处理单个已关联事件，`locate_batch` 处理多个已关联事件。输入是台站坐标和按事件分组的拾取列表。绝对到时可以带震相标签，也可以只给时间戳。
+单事件和多事件定位共用同一组台站与事件 JSONL 接口。绝对到时可以带震相标签，也可以只给时间戳。
 
 ## 2. 构建和快速运行
 
@@ -43,13 +43,13 @@ ctest --test-dir build --output-on-failure
 
 ```bash
 build/seismicx-locate --preset ak135 --device cpu --input examples/predict.json
-build/seismicx-locate --preset ak135 --device cpu --input examples/locate.json
-build/seismicx-locate --preset ak135 --device cpu --input examples/locate-batch.json
+build/seismicx-locate --preset ak135 --device cpu --stations examples/stations.jsonl \
+  --events examples/events.jsonl > location-result.jsonl
 build/seismicx-locate --preset ak135-aeqd-m --info
 build/seismicx-locate --list-devices
 ```
 
-定位示例由 ObsPy TauP 的 ak135 模型生成，设定震源为 **102.5°E、27.5°N、12 km**，发震时刻为 `2026-01-01T00:00:00.125Z`。随仓库提供的 ak135 ONNX 和 CPU 示例使用了全部 16 条拾取，应得到接近设定值的位置与深度。数值末位可随设备变化。[查询示例](../examples/predict.json) · [定位示例](../examples/locate.json)
+定位示例由 ObsPy TauP 的 ak135 模型生成，设定震源为 **102.5°E、27.5°N、12 km**，发震时刻为 `2026-01-01T00:00:00.125Z`。随仓库提供的 ak135 ONNX 和 CPU 示例使用了全部 16 条拾取，应得到接近设定值的位置与深度。数值末位可随设备变化。[查询示例](../examples/predict.json) · [台站 JSONL](../examples/stations.jsonl) · [事件 JSONL](../examples/events.jsonl)
 
 ### 命令行参数
 
@@ -60,7 +60,9 @@ build/seismicx-locate --list-devices
 | `--model FILE` | 兼容旧调用，接受模型描述 JSON 或直接接受带内嵌约定的 ONNX |
 | `--locator-config JSON` | 可选，加载独立定位参数。省略、传空文件或 `{}` 均使用默认值 |
 | `--models-dir DIR` | 给 `--preset` 指定模型目录 |
-| `--input FILE` | 从文件读取一个 JSON 请求，`-` 或省略表示标准输入 |
+| `--stations FILE` | 定位所用的台站目录 JSONL，加载一次并复用投影坐标 |
+| `--events FILE` | 事件拾取 JSONL。用 `-` 从标准输入读取，结果 JSONL 写到标准输出 |
+| `--input FILE` | 从文件读取一个走时查询 JSON 或原来的一体式定位 JSON，`-` 或省略表示标准输入 |
 | `--device NAME` | 选择 `cpu`、`cuda`、`cuda:N`、`coreml` 或 `auto` |
 | `--info` | 加载选定模型并输出元数据 |
 | `--list-devices` | 列出当前 ONNX Runtime 提供的执行后端 |
@@ -68,7 +70,7 @@ build/seismicx-locate --list-devices
 
 `cpu` 是默认值。CUDA 编号从 0 开始，`cuda` 等同于 `cuda:0`。`auto` 按 CUDA 0、CoreML、CPU 的顺序尝试初始化，并在响应的 `device` 中返回实际选择。后端可能只接管模型的部分算子。用具体的 `--device` 验证所需设备能否加载模型。CUDA 的驱动和库版本应与所链接的 ONNX Runtime 构建匹配。[ONNX Runtime CUDA](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html) · [ONNX Runtime CoreML](https://onnxruntime.ai/docs/execution-providers/CoreML-ExecutionProvider.html)
 
-CLI 在标准输出写一个 JSON 对象。正常退出码为 0，失败时输出 `{"error":"..."}` 并返回 1。运行时诊断可能写到标准错误。输入可以直接用管道传递。
+走时查询输出一个 JSON 对象。定位 JSONL 每个非空事件行对应一条结果，包括带 `error` 的事件。无法读取文件或模型等整批错误写到标准错误，退出码为 1。输入可以直接用管道传递。
 
 ```bash
 cat examples/predict.json | build/seismicx-locate --model models/ak135.onnx --input -
@@ -81,8 +83,8 @@ cat examples/predict.json | build/seismicx-locate --model models/ak135.onnx --in
 | 经度 | `longitude` | 十进制度，东经为正，范围 −180 至 180 |
 | 纬度 | `latitude` | 十进制度，北纬为正，范围 −90 至 90 |
 | 震源深度 | `event.depth_km` | km，以海平面为零，向下为正 |
-| 台站高程 | `stations[].elevation_m` | m，以海平面为零，向上为正 |
-| 台站埋深 | `stations[].depth_km` | km，以海平面为零，向下为正 |
+| 台站高程 | 台站记录的 `elevation_m` | m，以海平面为零，向上为正 |
+| 台站埋深 | 台站记录的 `depth_km` | km，以海平面为零，向下为正 |
 | 发震时刻和拾取绝对到时 | `event.origin_time`、`picks[].time` | 自动识别 Unix 秒、常见的 13 位 Unix 毫秒或带时区的 ISO 8601 |
 | 走时、时间残差和拾取误差尺度 | `travel_time_s`、`residual_s`、`sigma_s` | 秒 |
 
@@ -131,54 +133,57 @@ cat examples/predict.json | build/seismicx-locate --model models/ak135.onnx --in
 
 `predict` 最多接受 8,192 条拾取。绝对 `time` 需要同时给出 `event.origin_time`。若观测已经减去发震时刻，可直接传 `travel_time_s`，此时也能计算残差。未给震相且有观测时间时，程序选绝对时间残差最小的可用震相。震相和观测时间都省略时选最早的可用到时。
 
-### 4.2 用到时定位
+### 4.2 定位的两份 JSONL
 
-`locate` 需要至少四个不同位置的台站提供拾取，每次接受最多 512 条拾取。拾取可带 `phase`，也可令其为空或省略。台站在震源周围有良好的方位覆盖时，对震中和深度的约束更强。可以先运行仓库的完整示例，再替换台站和拾取数据。
+JSONL 每个非空行放一个 JSON 对象。一份台站目录可供整个事件文件使用，程序只读取、投影和索引一次。
+
+`stations.jsonl` 的每行包含唯一的非空字符串 `id`、`longitude` 和 `latitude`，可选 `elevation_m` 或 `depth_km`。重复的台站 ID 或格式错误会中止定位。
+
+```json
+{"id":"STA1","longitude":102.78,"latitude":27.61,"elevation_m":300}
+{"id":"STA2","longitude":102.38,"latitude":27.97}
+```
+
+`events.jsonl` 的每行包含唯一的 `id` 和 `picks`。事件 ID 可为非空字符串或整数。每个事件需要四个不同位置的台站提供拾取，允许最多 512 条拾取。下面是格式片段，完整示例包含满足定位要求的更多台站。[台站示例](../examples/stations.jsonl) · [两事件示例](../examples/events.jsonl)
+
+```json
+{"id":"EQ-001","picks":[{"station_id":"STA1","phase":"Pg","time":1767225605.72197},{"station_id":"STA2","time":"2026-01-01T00:00:09.583170Z"}]}
+```
 
 | 拾取字段 | 含义 |
 |---|---|
-| `station_id` | 必填，引用台站的 `id` |
-| `phase` | 可选，震相名区分大小写。模型缺少该相时会将该拾取标记为排除 |
-| `time` | 绝对到时，自动识别带时区的 ISO 8601、Unix 秒和常见的 13 位 Unix 毫秒 |
+| `station_id` | 必填，引用台站文件中的 `id` |
+| `phase` | 可选，震相名区分大小写。省略时定位器按到时匹配 |
+| `time` | 绝对到时，自动识别 ISO 8601、Unix 秒和常见的 13 位 Unix 毫秒 |
 | `travel_time_s` | 相对发震时刻的非负走时，单位秒 |
-| `sigma_s` | 可选，拾取时间的误差尺度，默认 0.5 s，范围 0.001–60 s |
-| `id` | 可选，原样附在该拾取对应的输出行上 |
+| `sigma_s` | 可选，拾取时间误差尺度，默认 0.5 s |
+| `id` | 可选，随对应拾取回传 |
 
-同一个定位请求中的拾取统一使用绝对 `time` 或相对 `travel_time_s`。对绝对到时，可省略 `event.origin_time` 以联合估计时刻。传入已知值时，定位过程固定发震时刻。对相对走时，请省略 `event.origin_time`，结果只包含震源位置和相对时间残差。
+同一个事件统一使用绝对 `time` 或相对 `travel_time_s`。绝对到时事件可选在行内用 `event.origin_time` 提供已知时刻。省略时程序联合估计发震时刻。相对走时事件返回位置和相对残差。搜索范围和每个事件的搜索覆盖留在 `--locator-config`，台站坐标留在台站目录。
 
-定位的经纬度搜索中心、半径和深度上下限放在独立的定位参数 JSON 中，用 `--locator-config` 加载。拾取文件可选传入 `event`，例如已知发震时刻，以及需要加测的单个震源初值，该点须落在有效搜索范围以内。[搜索参数](#62-独立定位参数-json)
-
-把示例中的震相标签移除，便可运行仅有绝对时间戳的定位。以下两条命令需要 jq。
+### 4.3 多事件合批和输出
 
 ```bash
-jq 'del(.picks[].phase)' examples/locate.json \
-  | build/seismicx-locate --preset ak135
-
-jq '.picks |= map(.travel_time_s = (.time - 1767225600.125) | del(.time))' \
-  examples/locate.json | build/seismicx-locate --preset ak135
+build/seismicx-locate --preset ak135 --stations examples/stations.jsonl \
+  --events examples/events.jsonl > location-result.jsonl
 ```
 
-### 4.3 从一个文件批量定位多个事件
-
-在批量请求中设置 `"operation": "locate_batch"`，把 1–1,000 个事件放进同一个 `events` 数组。每个事件需要自己的 `picks`，可选填 `id` 和 `event`，字段用法与单事件定位一致。台站可以放在顶层 `stations` 中供各事件共用。某个事件也可以在自身的 `stations` 里给完整台站表，供该事件使用。每个事件分别遵守四个不同台站位置和最多 512 条拾取的约束，同一批可混合绝对到时事件和相对走时事件。
-
-仓库的批量示例包含两个合成地震。第一个有震相标注，其中刻意加了一条近台 Pn 演示排除标记。第二个混用数字时间戳与 ISO 8601，省略震相标签，由程序依据到时自行匹配。以下命令把两个事件的定位结果写入同一个 JSON 文件。
+单事件使用同一条命令，将事件文件换成一个仅含一行的文件即可。也可以走标准输入。
 
 ```bash
-build/seismicx-locate --preset ak135 --device cpu --input examples/locate-batch.json \
-  > locate-batch-result.json
-
-jq '{inference, events: [.events[] | {id, event, rms_s, used_picks, error}]}' \
-  locate-batch-result.json
+head -n 1 examples/events.jsonl \
+  | build/seismicx-locate --preset ak135 --stations examples/stations.jsonl --events -
 ```
 
-输出的顶层 `events[]` 与输入顺序一致。每项包含对应的定位结果和可选 `id`。某个事件的输入不完整或在搜索域内无法定位时，该项返回 `error`，其他事件仍有自己的结果。生产任务应逐项检查 `events[].error`。顶层 JSON 格式、共享台站表或模型推理失败时，CLI 返回整批错误。[可运行的双事件请求](../examples/locate-batch.json)
+C++ 边读边处理，每个窗口最多 128 个事件。定位器交错取出多个事件的候选震源，最多将 24,576 个震源–台站点对拼入一次 ONNX 调用。每个窗口完成后按输入顺序逐行写结果。台站文件读入的公共索引可复用整个事件流。
 
-同一批使用一个模型和一个设备。定位器每个内部窗口同时搜索最多 128 个事件，每一轮从多个事件交错取出候选震源，把候选震源与各自台站的点对合并后调用 ONNX，一次最多 24,576 个点对。推理结果按事件分回，各自拟合时刻、匹配震相和更新候选位置。批量返回的 `inference.runs` 是 ONNX 调用数，`inference.mixed_event_runs` 是实际包含多个事件的调用数，`inference.max_rows` 是一次调用中最大的点对数量。另有 `inference.event_windows`、`inference.max_active_events`、`inference.z_refit_runs`、`inference.diagnostic_runs`，分别描述活动窗口、最多同时搜索的事件、Z 重定位和不确定性计算。耗时取决于台站数、搜索设置、模型和设备。[1,000 个公开合成事件](../examples/hf-synthetic/README.md)
+每行 `metadata` 包含格式版本、模型、ONNX 文件名、设备、投影、输出时间单位、输入行号以及处理窗口的推理统计。`metadata.inference.window` 是窗口编号，同一窗口的行共享统计，其中 `runs` 是定位及 Z 重定位的 ONNX 调用数、`mixed_event_runs` 是跨事件合批的调用数、`diagnostic_runs` 是计算误差椭球所需的调用数。汇总整批时可先按窗口编号去重。
+
+单个无效事件、重复事件 ID 或找不到引用的台站会在对应行输出 `error`，其余事件仍继续定位。无法解析的事件行返回 `id: null` 并保留输入行号。`--input` 仍兼容原一体式 JSON 的 `locate` 和 `locate_batch`。[100 事件输入与实测结果](../examples/hf-synthetic/README.md)
 
 ### 4.4 如何读返回值
 
-`predict` 和 `locate` 在顶层返回 `arrivals`，`locate_batch` 在各 `events[]` 项里返回 `arrivals`。每一行对应一个台站的一个预测震相或一条输入拾取。
+走时查询在 JSON 顶层返回 `arrivals`，定位在每个事件结果行里返回 `arrivals`。数组里的每项对应一个台站的一个预测震相或一条输入拾取。
 
 | 字段 | 含义 |
 |---|---|
@@ -257,7 +262,8 @@ jq '{inference, events: [.events[] | {id, event, rms_s, used_picks, error}]}' \
 
 ```bash
 build/seismicx-locate --model-config models/ak135.model.json \
-  --locator-config examples/locator-options.json --input examples/locate.json
+  --locator-config examples/locator-options.json \
+  --stations examples/stations.jsonl --events examples/events.jsonl
 ```
 
 省略 `--locator-config`、给空文件或给 `{}` 都会使用默认参数。设置作用于本次调用中所有事件。共享范围写入参数文件的 `search`。对单个事件的覆盖写入 `event_search`，以事件 ID 作键。拾取文件中的 `search` 会报错并提示迁移。用 `--info` 可核对参数加载情况。[固定深度参数示例](../examples/locator-options.json)
@@ -337,7 +343,7 @@ add_executable(location-client main.cpp)
 target_link_libraries(location-client PRIVATE SeismicX::location)
 ```
 
-调用方配置时将安装前缀加入 `CMAKE_PREFIX_PATH`。以下完整 `main.cpp` 接收两个命令行参数，分别是模型描述 JSON 或 ONNX 的路径，以及请求文件路径。可用三参数构造函数加上定位参数文件。
+调用方配置时将安装前缀加入 `CMAKE_PREFIX_PATH`。以下完整 `main.cpp` 接收模型路径、台站 JSONL 和事件 JSONL 三个参数，结果写到标准输出。
 
 ```cpp
 #include <seismicx/location.hpp>
@@ -348,16 +354,15 @@ target_link_libraries(location-client PRIVATE SeismicX::location)
 #include <stdexcept>
 
 int main(int argc, char** argv) {
-    if (argc != 3) {
-        std::cerr << "Usage: location-client MODEL.onnx REQUEST.json\n";
+    if (argc != 4) {
+        std::cerr << "Usage: location-client MODEL STATIONS.jsonl EVENTS.jsonl\n";
         return 2;
     }
     try {
         seismicx::Locator locator(argv[1], "cpu");
-        std::ifstream input(argv[2]);
-        if (!input) throw std::runtime_error("cannot open request file");
-        const auto request = nlohmann::json::parse(input);
-        std::cout << locator.run(request).dump(2) << '\n';
+        std::ifstream stations(argv[2]), events(argv[3]);
+        if (!stations || !events) throw std::runtime_error("cannot open a JSONL input");
+        locator.locate_jsonl(stations, events, std::cout);
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
@@ -366,7 +371,7 @@ int main(int argc, char** argv) {
 }
 ```
 
-`Locator::run` 直接收发 JSON 对象，`run_json` 收发 JSON 字符串。`metadata()` 返回已加载模型和实际设备，`Locator::available_devices()` 返回后端列表。应用处理连续请求时可以复用已经加载的 `Locator`。换模型或设备时构造新的实例。[公开头文件](../include/seismicx/location.hpp)
+可给构造函数传入第三个参数指定定位设置文件。`Locator::locate_jsonl` 接受 C++ 输入和输出流，台站坐标按模型元数据读取和投影。`run` 和 `run_json` 继续支持走时查询和原一体式请求。同一个实例可处理连续请求。[公开头文件](../include/seismicx/location.hpp)
 
 ## 8. 采样、训练与重新导出
 

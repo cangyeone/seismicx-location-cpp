@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <iosfwd>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -24,6 +25,8 @@ public:
     nlohmann::json metadata() const;
     nlohmann::json run(const nlohmann::json& request) const;
     std::string run_json(std::string_view request) const;
+    // Read independent station and event streams, then emit one result per event line.
+    void locate_jsonl(std::istream& stations, std::istream& events, std::ostream& results) const;
 
 private:
     struct Impl;
