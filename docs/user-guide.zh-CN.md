@@ -49,7 +49,7 @@ build/seismicx-locate --preset ak135-aeqd-m --info
 build/seismicx-locate --list-devices
 ```
 
-定位示例由 ObsPy TauP 的 ak135 模型生成，设定震源为 **102.5°E、27.5°N、12 km**，发震时刻为 `2026-01-01T00:00:00.125Z`。随仓库提供的 ak135 ONNX 和 CPU 示例使用了全部 16 条拾取，返回约 `102.50016°E、27.50005°N、12.024 km`，走时残差 RMS 约为 `0.0043 s`。数值末位可随设备变化。[查询示例](../examples/predict.json) · [定位示例](../examples/locate.json)
+定位示例由 ObsPy TauP 的 ak135 模型生成，设定震源为 **102.5°E、27.5°N、12 km**，发震时刻为 `2026-01-01T00:00:00.125Z`。随仓库提供的 ak135 ONNX 和 CPU 示例使用了全部 16 条拾取，应得到接近设定值的位置与深度。数值末位可随设备变化。[查询示例](../examples/predict.json) · [定位示例](../examples/locate.json)
 
 ### 命令行参数
 
@@ -146,13 +146,7 @@ cat examples/predict.json | build/seismicx-locate --model models/ak135.onnx --in
 
 同一个定位请求中的拾取统一使用绝对 `time` 或相对 `travel_time_s`。对绝对到时，可省略 `event.origin_time` 以联合估计时刻。传入已知值时，定位过程固定发震时刻。对相对走时，请省略 `event.origin_time`，结果只包含震源位置和相对时间残差。
 
-`search` 和 `event` 均可省略。搜索中心的优先顺序是 `search.center`、`event` 中的经纬度、参与定位的台站几何中心。若 `event` 同时提供 `depth_km`，且该初值在搜索域内，程序会加测这一点。
-
-| 搜索字段 | 含义 |
-|---|---|
-| `search.center.longitude`、`search.center.latitude` | 可选，指定圆形搜索区的中心 |
-| `search.radius_km` | 搜索半径，允许大于 0 且不超过 1,000 km。默认取最远参与台站到中心距离的 1.25 倍，并限制在 25–250 km |
-| `search.min_depth_km`、`search.max_depth_km` | 搜索深度边界，默认使用模型的 `source_depth_km`。元数据没有该项时，定位器用 0–70 km 作为搜索默认值。上下限相等时固定深度 |
+定位的经纬度搜索中心、半径和深度上下限放在独立的定位参数 JSON 中，用 `--locator-config` 加载。拾取文件可选传入 `event`，例如已知发震时刻，以及需要加测的单个震源初值，该点须落在有效搜索范围以内。[搜索参数](#62-独立定位参数-json)
 
 把示例中的震相标签移除，便可运行仅有绝对时间戳的定位。以下两条命令需要 jq。
 
@@ -166,7 +160,7 @@ jq '.picks |= map(.travel_time_s = (.time - 1767225600.125) | del(.time))' \
 
 ### 4.3 从一个文件批量定位多个事件
 
-在批量请求中设置 `"operation": "locate_batch"`，把 1–128 个事件放进同一个 `events` 数组。每个事件需要自己的 `picks`，可选填 `id`、`event` 和 `search`，字段用法与单事件定位一致。台站可以放在顶层 `stations` 中供各事件共用。某个事件也可以在自身的 `stations` 里给完整台站表，供该事件使用。每个事件分别遵守四个不同台站位置和最多 512 条拾取的约束，同一批可混合绝对到时事件和相对走时事件。
+在批量请求中设置 `"operation": "locate_batch"`，把 1–1,000 个事件放进同一个 `events` 数组。每个事件需要自己的 `picks`，可选填 `id` 和 `event`，字段用法与单事件定位一致。台站可以放在顶层 `stations` 中供各事件共用。某个事件也可以在自身的 `stations` 里给完整台站表，供该事件使用。每个事件分别遵守四个不同台站位置和最多 512 条拾取的约束，同一批可混合绝对到时事件和相对走时事件。
 
 仓库的批量示例包含两个合成地震。第一个有震相标注，其中刻意加了一条近台 Pn 演示排除标记。第二个混用数字时间戳与 ISO 8601，省略震相标签，由程序依据到时自行匹配。以下命令把两个事件的定位结果写入同一个 JSON 文件。
 
@@ -180,7 +174,7 @@ jq '{inference, events: [.events[] | {id, event, rms_s, used_picks, error}]}' \
 
 输出的顶层 `events[]` 与输入顺序一致。每项包含对应的定位结果和可选 `id`。某个事件的输入不完整或在搜索域内无法定位时，该项返回 `error`，其他事件仍有自己的结果。生产任务应逐项检查 `events[].error`。顶层 JSON 格式、共享台站表或模型推理失败时，CLI 返回整批错误。[可运行的双事件请求](../examples/locate-batch.json)
 
-同一批使用一个模型和一个设备。每一轮搜索从多个事件交错取出候选震源，把候选震源与各自台站的点对合并后调用 ONNX，一次最多 24,576 个点对。推理结果按事件分回，各自拟合时刻、匹配震相和更新候选位置。批量返回的 `inference.runs` 是 ONNX 调用数，`inference.mixed_event_runs` 是实际包含多个事件的调用数，`inference.max_rows` 是一次调用中最大的点对数量。用这三个字段可以确认合批是否发生，耗时还取决于每个事件的台站数、搜索设置、模型和设备。
+同一批使用一个模型和一个设备。定位器每个内部窗口同时搜索最多 128 个事件，每一轮从多个事件交错取出候选震源，把候选震源与各自台站的点对合并后调用 ONNX，一次最多 24,576 个点对。推理结果按事件分回，各自拟合时刻、匹配震相和更新候选位置。批量返回的 `inference.runs` 是 ONNX 调用数，`inference.mixed_event_runs` 是实际包含多个事件的调用数，`inference.max_rows` 是一次调用中最大的点对数量。另有 `inference.event_windows`、`inference.max_active_events`、`inference.z_refit_runs`、`inference.diagnostic_runs`，分别描述活动窗口、最多同时搜索的事件、Z 重定位和不确定性计算。耗时取决于台站数、搜索设置、模型和设备。[1,000 个公开合成事件](../examples/hf-synthetic/README.md)
 
 ### 4.4 如何读返回值
 
@@ -201,9 +195,13 @@ jq '{inference, events: [.events[] | {id, event, rms_s, used_picks, error}]}' \
 | `exclusion_reason` | 排除原因，例如 `unsupported_phase`、`unavailable_travel_time` 或具体的越界代码 |
 | `unavailable_reason` | 走时查询中因模型范围或投影问题未计算时的具体原因 |
 | `effective_sigma_s` | 定位实际使用的误差尺度，默认将拾取 `sigma_s` 与对应模型震相 MAE 以平方和开根号合并 |
+| `z_excluded` | 异常指示变量 Z 是否实际从拟合中排除了该拾取 |
+| `z_exclusion_probability` | 在初始稳健位置和匹配相条件下，该拾取属于粗差组 `Z=0` 的概率。关闭 Z 或缺少有效走时时为 `null` |
 | `downweighted` | 定位时若走时可用且绝对残差大于 `1.5 × effective_sigma_s`，标记为 Huber 降权。该拾取仍计入 `used_picks` |
 
-每个定位事件的 `station_errors[]` 按台站汇总，包含 `station_id`、`used_picks`、`excluded_picks` 和 `rms_s`。台站 RMS 在该台有可用走时的拾取上计算，全部排除时为 `null`。事件还返回 `event`、`used_picks`、`total_picks`、`rms_s` 和 `objective`。`rms_s` 是有可用走时的拾取的未加权残差均方根，单位秒。`objective` 是优化使用的无量纲损失，包含按 `effective_sigma_s` 标准化后的 Huber 残差损失和无有效预测时的惩罚。在比较不同模型或设置时，同时看参与拾取数和逐条残差。
+每个定位事件的 `station_errors[]` 按台站汇总，包含 `station_id`、`used_picks`、`excluded_picks` 和 `rms_s`。台站 RMS 在该台有可用走时的拾取上计算，全部排除时为 `null`。事件的 `event` 给出位置、深度和可估计的发震时刻。`used_station_count` 统计实际有拾取参与拟合的台站，`total_station_count` 统计有输入拾取的台站。事件还返回 `used_picks`、`total_picks`、`z_excluded_picks`、`rms_s` 和 `objective`。`rms_s` 是有可用走时的拾取的未加权残差均方根，单位秒。`objective` 是优化使用的无量纲损失，包含按 `effective_sigma_s` 标准化后的 Huber 残差损失和无有效预测时的惩罚。在比较不同模型或设置时，同时看参与拾取数和逐条残差。
+
+误差椭球放在 `error_ellipsoid` 中，包含中心、名义置信水平、主轴半长（km）和每根轴的东、北、下方向。程序用震源附近的走时差分估计局部信息矩阵，联合估计的发震时刻作为干扰参数消除。固定深度时输出二维水平误差椭圆。有效几何不足时返回 `null` 并输出 `error_ellipsoid_unavailable`。该椭球是名义 95% 的局部线性近似，实际覆盖率需要独立检验。
 
 程序在三维候选位置上批量运行 ONNX，再从评分较好的若干位置继续细化。发震时刻未知时，对每个候选位置稳健拟合发震时刻。对无标签拾取，在拟合时根据残差匹配可用的震相。因此，无标签输出的 `phase` 是拟合结果。结果提供一个最佳位置，`rms_s` 衡量到时拟合程度。真实定位误差还受台站覆盖、拾取质量、相位歧义和地下速度结构影响。
 
@@ -262,17 +260,26 @@ build/seismicx-locate --model-config models/ak135.model.json \
   --locator-config examples/locator-options.json --input examples/locate.json
 ```
 
-省略 `--locator-config`、给空文件或给 `{}` 都会使用默认参数。设置作用于本次调用中所有事件。各事件仍可在自己的 `search` 中指定中心、半径和深度范围。用 `--info` 可核对参数加载情况。[固定深度参数示例](../examples/locator-options.json)
+省略 `--locator-config`、给空文件或给 `{}` 都会使用默认参数。设置作用于本次调用中所有事件。共享范围写入参数文件的 `search`。对单个事件的覆盖写入 `event_search`，以事件 ID 作键。拾取文件中的 `search` 会报错并提示迁移。用 `--info` 可核对参数加载情况。[固定深度参数示例](../examples/locator-options.json)
 
 | 参数 | 默认 | 含义 |
 |---|---|---|
 | `horizontal_step_km` | 搜索半径 / 4 | 初始网格的水平步长上限，随后逐轮缩小 |
 | `depth_step_km` | 深度搜索跨度 / 6 | 初始深度步长上限，只在自由搜索深度时使用 |
 | `use_z` | `true` | 是否反演震源深度。关闭后仍按模型配置转换台站 Z |
-| `fixed_depth_km` | 可省略 | `use_z: false` 时可指定固定深度，省略时取输入 `event.depth_km` 或有效搜索深度下限 |
+| `fixed_depth_km` | 可省略 | `use_z: false` 时可指定固定深度，省略时取有效搜索深度下限 |
 | `rounds` | 12 | 搜索轮数，允许 1–64 |
 | `max_starts` | 7 | 每轮最多保留的局部细化起点数，允许 1–64 |
 | `use_model_error` | `true` | 把匹配震相的 MAE 用作定位误差尺度的一部分，缺少相别 MAE 时尝试总体 MAE |
+| `use_outlier_z` | `false` | 开启异常指示 Z。达到概率阈值的拾取从局部重定位中移除。若移除后不足四个独立台站位置，保留原拟合并给出警告 |
+| `outlier_prior`、`outlier_threshold` | 0.10、0.90 | 粗差混合分量的先验比例和排除阈值 |
+| `outlier_scale_p_s`、`outlier_scale_s_s` | 15、20 | P 类和 S 类粗差高斯分量的尺度，单位秒。正常分量使用自由度 4 的 Student-t |
+| `search.center` | 参与台站的几何中心 | 圆形搜索区中心，含 `longitude` 与 `latitude` |
+| `search.radius_km` | 最远参与台站到中心距离的 1.25 倍，限制在 25–250 km | 允许大于 0 且不超过 1,000 km |
+| `search.min_depth_km`、`search.max_depth_km` | 模型约定的深度范围 | 与模型范围取交集，上下限相等时固定深度 |
+| `event_search` | 空对象 | 按事件 ID 覆盖对应的 `search` 字段，例如 `{"EQ-001":{"radius_km":110}}` |
+
+`use_z` 控制是否反演震源深度，`use_outlier_z` 控制异常拾取指示变量。粗差概率是给定初始解和配置的混合模型条件概率。达到阈值并通过台站数检查后，定位器对保留拾取重新拟合，原始残差行仍保留在输出中。
 
 多起点在 C++ 定位程序中执行。第一轮给初始网格上的候选震源批量算走时并打分，后续从得分较好的候选中取相互分开的若干点进行局部细化，直到到达轮数上限或无可用候选。成功结果的 `search.rounds` 和 `search.max_retained_starts` 给出执行情况。ONNX 图按输入震源和台站计算走时。
 

@@ -43,7 +43,11 @@ int main(int argc, char** argv) {
         require(argc == 2 || argc == 3, "model directory argument missing");
         const std::filesystem::path models = argv[1];
         const std::string device = argc == 3 ? argv[2] : "cpu";
-        seismicx::Locator locator(models / "ak135.onnx", device);
+        TempDir settings;
+        const auto options_file = settings.path / "locator.json";
+        json options{{"search", {{"radius_km", 100}}}, {"event_search", {{"relative", {{"radius_km", 85}}}}}};
+        std::ofstream(options_file) << options;
+        seismicx::Locator locator(models / "ak135.onnx", device, options_file);
         json event{{"longitude", 102.5}, {"latitude", 27.5}, {"depth_km", 12.0},
                    {"origin_time", "2026-01-01T08:00:00.125+08:00"}};
         json stations = {station("A", 102.78, 27.61, 300), station("B", 102.38, 27.97),
@@ -130,8 +134,7 @@ int main(int argc, char** argv) {
                                  {"time", row.at("predicted_time")}});
             }
         }
-        json locate{{"operation", "locate"}, {"stations", stations}, {"picks", picks},
-                    {"search", {{"radius_km", 100}}}};
+        json locate{{"operation", "locate"}, {"stations", stations}, {"picks", picks}};
         auto result = locator.run(locate);
         similar(result.at("event").at("longitude"), 102.5, 0.009, "location longitude");
         similar(result.at("event").at("latitude"), 27.5, 0.009, "location latitude");
@@ -166,10 +169,9 @@ int main(int argc, char** argv) {
                                {"time", 1767225618.0}});
         json batch_request{{"operation", "locate_batch"}, {"stations", stations},
                            {"events", json::array({
-                               {{"id", "absolute"}, {"picks", first_picks}, {"search", {{"radius_km", 100}}}},
+                               {{"id", "absolute"}, {"picks", first_picks}},
                                {{"id", "invalid"}, {"picks", json::array({picks[0]})}},
-                               {{"id", "relative"}, {"stations", local_stations}, {"picks", relative_picks},
-                                {"search", {{"radius_km", 85}}}}
+                               {{"id", "relative"}, {"stations", local_stations}, {"picks", relative_picks}}
                            })}};
         const auto batch = json::parse(locator.run_json(batch_request.dump()));
         require(batch.at("events").size() == 3, "batch omitted an event");
@@ -188,6 +190,57 @@ int main(int argc, char** argv) {
         similar(second.at("event").at("latitude"), 27.42, 0.009, "batch event 2 latitude");
         similar(second.at("event").at("depth_km"), 8, 1.3, "batch event 2 depth");
         require(!second.at("event").contains("origin_time"), "relative event has an absolute origin");
+        similar(second.at("search").at("radius_km"), 85, 1e-9, "per-event search file override");
+        require(first.at("used_station_count") == 6, "used station count should count distinct stations");
+        const auto& ellipse = first.at("error_ellipsoid");
+        require(ellipse.at("dimensions") == 3 && ellipse.at("axes").size() == 3,
+                "free depth location must provide a 3D ellipsoid");
+        similar(ellipse.at("confidence_level"), 0.95, 1e-10, "ellipsoid confidence level");
+        const auto largest_axis = ellipse.at("axes")[0].at("semi_axis_km").get<double>();
+        const auto smallest_axis = ellipse.at("axes")[2].at("semi_axis_km").get<double>();
+        require(largest_axis >= smallest_axis && smallest_axis > 0, "expected descending positive semi-axes");
+
+        {
+            options["use_outlier_z"] = true;
+            options["outlier_threshold"] = 0.8;
+            const auto z_options = settings.path / "z-locator.json";
+            std::ofstream(z_options) << options;
+            const seismicx::Locator z_locator(models / "ak135.onnx", device, z_options);
+            const auto response = z_locator.run(batch_request);
+            const auto& event = response.at("events")[0];
+            const auto& z_pick = event.at("arrivals")[13];
+            require(z_pick.at("z_excluded") == true && z_pick.at("excluded") == true &&
+                    z_pick.at("exclusion_reason") == "outlier_z" &&
+                    z_pick.at("z_exclusion_probability").get<double>() >= 0.8,
+                    "Z exclusion must report its decision and probability");
+            require(event.at("z_excluded_picks").get<int>() >= 1 && event.at("used_station_count") == 6 &&
+                    response.at("inference").at("z_refit_runs").get<int>() > 0,
+                    "Z outliers must be omitted in a new location fit");
+        }
+        {
+            json many{{"operation", "locate_batch"}, {"stations", stations}, {"events", json::array()}};
+            for (int i = 0; i < 1000; ++i) {
+                many["events"].push_back({{"id", i}, {"picks", i == 0 || i == 999 ? picks : json::array({picks[0]})}});
+            }
+            const auto response = locator.run(many);
+            require(response.at("events").size() == 1000 && response.at("inference").at("event_windows") == 8,
+                    "1,000 events should use bounded search windows");
+            const auto& events = response.at("events");
+            require(events.front().at("id") == 0 && events.back().at("id") == 999 &&
+                    events.front().contains("event") && events.back().contains("event") &&
+                    events[127].contains("error") && events[128].contains("error"),
+                    "window boundaries must preserve positions and failure isolation");
+            auto misplaced = locate;
+            misplaced["search"] = {{"radius_km", 30}};
+            bool rejected = false;
+            try {
+                const auto result = locator.run(misplaced);
+                (void)result;
+            } catch (const std::invalid_argument& e) {
+                rejected = std::string(e.what()).find("--locator-config") != std::string::npos;
+            }
+            require(rejected, "an observation file cannot supply the search range");
+        }
         const auto& unavailable = first.at("arrivals")[12];
         const auto& late = first.at("arrivals")[13];
         const auto& unsupported = first.at("arrivals")[14];
@@ -214,10 +267,15 @@ int main(int argc, char** argv) {
         similar(station_a.at("rms_s"), a_rms, 1e-8, "wrong station RMS");
         {
             const auto descriptor = models / "ak135.model.json";
-            const seismicx::Locator configured(descriptor, device, models.parent_path() / "examples/locator-options.json");
-            json fixed_request{{"operation", "locate"}, {"stations", stations}, {"picks", picks},
-                               {"search", {{"radius_km", 100}, {"min_depth_km", -5}, {"max_depth_km", 35}}}};
-            fixed_request["search"]["center"] = {{"longitude", 102.5}, {"latitude", 27.5}};
+            TempDir tmp;
+            std::ifstream fixed_sample(models.parent_path() / "examples/locator-options.json");
+            auto fixed_settings = json::parse(fixed_sample);
+            fixed_settings["search"] = {{"radius_km", 100}, {"min_depth_km", -5}, {"max_depth_km", 35},
+                                        {"center", {{"longitude", 102.5}, {"latitude", 27.5}}}};
+            const auto fixed_file = tmp.path / "fixed.json";
+            std::ofstream(fixed_file) << fixed_settings;
+            const seismicx::Locator configured(descriptor, device, fixed_file);
+            json fixed_request{{"operation", "locate"}, {"stations", stations}, {"picks", picks}};
             fixed_request["picks"].push_back({{"station_id", "G"}, {"phase", "P"}, {"time", 1767225750}});
             const auto fixed = configured.run(fixed_request);
             similar(fixed.at("event").at("depth_km"), 12, 1e-9, "fixed depth not applied");
@@ -225,6 +283,9 @@ int main(int argc, char** argv) {
                     fixed.at("search").at("max_retained_starts") == 5, "locator settings not applied");
             require(fixed.at("warnings")[0].at("code") == "search_depth_clipped",
                     "out-of-domain search depth was not reported");
+            require(fixed.at("error_ellipsoid").at("dimensions") == 2 &&
+                    fixed.at("error_ellipsoid").at("axes").size() == 2,
+                    "fixed source depth should return a horizontal ellipse");
             const auto& outside_pick = fixed.at("arrivals").back();
             require(outside_pick.at("excluded") == true &&
                     outside_pick.at("exclusion_reason") == "epicentral_distance_out_of_range",
@@ -233,7 +294,6 @@ int main(int argc, char** argv) {
             similar(fixed.at("arrivals")[0].at("effective_sigma_s"), std::hypot(0.5, mae), 1e-8,
                     "phase error was not used in the fit");
 
-            TempDir tmp;
             std::ifstream stream(descriptor);
             auto contract = json::parse(stream);
             contract["onnx"] = std::filesystem::absolute(models / "ak135.onnx").string();

@@ -1,0 +1,33 @@
+{
+  "source": {
+    "url": "https://huggingface.co/cangyeone/robust_bayes_location/resolve/6c31829582fe7db45beab0aa56c5a1d8afa3e0e7/data/synthetic/loc.synth_arrivals_skfmm_noise.new.txt",
+    "revision": "6c31829582fe7db45beab0aa56c5a1d8afa3e0e7",
+    "sha256": "ba6bc0f4aa92e2e03e26eacaa3db1b27ec083d42456bf14cb43f70f46adc7a81",
+    "utc_baseline": "2022-09-05T00:00:00+00:00"
+  },
+  "model": "time.v1.0",
+  "device": "cpu",
+  "requested_events": 1000,
+  "located_events": 1000,
+  "failed_events": 0,
+  "input_picks": 29059,
+  "z_excluded_picks": 3884,
+  "ellipsoid_events": 996,
+  "median_used_stations": 24.0,
+  "inference": {
+    "diagnostic_runs": 8,
+    "event_windows": 8,
+    "max_active_events": 128,
+    "max_rows": 24576,
+    "mixed_event_runs": 1479,
+    "runs": 1479,
+    "z_refit_runs": 385
+  },
+  "elapsed_s": 156.396,
+  "errors_over_located_events": {
+    "median_horizontal_km": 1.8129009043873743,
+    "median_depth_km": 2.413722188845215,
+    "median_origin_s": 0.2548469305038452
+  },
+  "request_sha256": "2b7750c6220a6266233b2bb9063aebb7e8a797fb3d3d435f1d4e8bf667cda3e8"
+}

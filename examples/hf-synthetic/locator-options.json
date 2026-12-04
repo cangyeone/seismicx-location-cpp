@@ -1,0 +1,11 @@
+{
+  "depth_step_km": 12.5,
+  "rounds": 8,
+  "max_starts": 4,
+  "use_outlier_z": true,
+  "outlier_prior": 0.15,
+  "search": {
+    "min_depth_km": 0,
+    "max_depth_km": 50
+  }
+}

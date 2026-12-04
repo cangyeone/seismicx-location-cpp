@@ -1,8 +1,8 @@
 # SeismicX Location C++
 
-C++20 近震定位库和 JSON 命令行工具。加载一个 ONNX 文件后，可批量查询震源到台站的走时，也可根据台站到时反演单个或多个事件的位置和发震时刻。调用方统一传入经纬度。模型描述 JSON 记录 ONNX 路径、适用范围、投影、震相和误差，独立的定位参数 JSON 控制搜索步长、多起点和是否反演深度。
+C++20 近震定位库和 JSON 命令行工具。加载一个 ONNX 文件后，可批量查询震源到台站的走时，也可根据台站到时反演单个或多个事件的位置和发震时刻。调用方统一传入经纬度。模型描述 JSON 记录 ONNX 路径、适用范围、投影、震相和误差，独立的定位参数 JSON 控制搜索范围、步长、多起点、深度反演和异常指示变量 Z。
 
-[详细中文使用指南](docs/user-guide.zh-CN.md) · [查询示例](examples/predict.json) · [批量定位示例](examples/locate-batch.json)
+[详细中文使用指南](docs/user-guide.zh-CN.md) · [查询示例](examples/predict.json) · [批量定位示例](examples/locate-batch.json) · [1,000 个公开合成事件](examples/hf-synthetic/README.md)
 
 ## 构建和运行
 
@@ -78,8 +78,8 @@ cmake --install build --prefix "$PWD/install"
 - `stations[]` 每项含唯一 `id`、`longitude`、`latitude`，以及可选的 `elevation_m`（向上为正）或 `depth_km`（向下为正）。经纬度为十进制度。省略高程字段时使用海平面。
 - `operation: "predict"` 需要 `event.longitude`、`event.latitude` 和 `event.depth_km`。可用 `phases` 选择输出相，也可用 `picks` 针对单个台站查询和比较。省略两者时输出所有模型震相。提供 `event.origin_time` 时，输出含 `predicted_time`。
 - `operation: "locate"` 需要至少四个不同位置的台站。每个 `picks[]` 项含 `station_id` 和 `time`（可选 `phase`、`sigma_s`、`id`）。省略 `phase` 时，定位过程根据到时在可用震相中匹配。也可统一用 `travel_time_s` 输入相对发震时刻的秒数。带标签和无标签的拾取可以混用。绝对到时自动识别 Unix 秒、常见的 13 位 Unix 毫秒和带时区的 ISO 8601，可在同一个事件中混用。输出绝对时刻为 Unix 秒。
-- `locate` 可选 `search.center`（经纬度）、`radius_km`、`min_depth_km` 和 `max_depth_km`。`event` 可提供搜索初值及可选的已知 `origin_time`。定位器使用多起点三维搜索和 Huber 损失联合估计事件位置与发震时刻。返回匹配震相、观测减预测残差、RMS 及参与计算的拾取数。
-- `operation: "locate_batch"` 将多个事件放入同一个输入 JSON 的 `events[]`。候选震源合并到同一次 ONNX 推理，再分别定位，输出也按 `events[]` 汇总。单事件和批量定位都返回每个台站的 RMS，以及逐拾取的残差、绝对误差和 `excluded` 状态。
+- 搜索范围通过 `--locator-config` 的 `search` 设置，`event_search` 可按事件 ID 覆盖。拾取 JSON 中的 `event` 可提供已知发震时刻和可选震源初值。定位通过多起点搜索和 Huber 损失估计震源。
+- `operation: "locate_batch"` 在一个输入文件中接收最多 1,000 个事件，内部按窗口合并 ONNX 推理，输出仍是一个 JSON。每个事件返回已使用台站数、名义 95% 局部误差椭球和逐台 RMS。每条拾取含震相、走时误差和排除原因。启用 `use_outlier_z` 时还给出 `z_excluded` 和 `z_exclusion_probability`。
 
 [查询示例](examples/predict.json) · [独立 TauP 合成到时定位示例](examples/locate.json)
 

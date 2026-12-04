@@ -11,7 +11,6 @@
   "events": [
     {
       "id": "EQ-001",
-      "search": {"radius_km": 110},
       "picks": [
         {"station_id": "STA1", "phase": "Pg", "time": 1767225605.72197},
         {"station_id": "STA1", "phase": "Sg", "time": 1767225609.5072},
@@ -34,7 +33,6 @@
     },
     {
       "id": "EQ-002",
-      "search": {"radius_km": 100},
       "picks": [
         {"station_id": "STA1", "time": "2026-01-01T00:02:05.097560Z"},
         {"station_id": "STA1", "time": 1767225728.37597},

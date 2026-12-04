@@ -3,5 +3,10 @@
   "use_z": false,
   "fixed_depth_km": 12,
   "rounds": 10,
-  "max_starts": 5
+  "max_starts": 5,
+  "search": {
+    "radius_km": 110,
+    "min_depth_km": 0,
+    "max_depth_km": 30
+  }
 }

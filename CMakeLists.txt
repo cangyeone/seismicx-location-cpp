@@ -16,7 +16,7 @@ if(NOT ONNXRUNTIME_INCLUDE_DIR OR NOT ONNXRUNTIME_LIBRARY)
   message(FATAL_ERROR "Install ONNX Runtime or set ONNXRUNTIME_ROOT to its unpacked C/C++ distribution.")
 endif()
 
-add_library(seismicx_location SHARED src/model.cpp src/engine.cpp)
+add_library(seismicx_location SHARED src/model.cpp src/engine.cpp src/uncertainty.cpp)
 add_library(SeismicX::location ALIAS seismicx_location)
 set_target_properties(seismicx_location PROPERTIES EXPORT_NAME location INSTALL_RPATH_USE_LINK_PATH TRUE)
 target_compile_features(seismicx_location PUBLIC cxx_std_20)
