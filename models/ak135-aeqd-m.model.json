@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "onnx": "ak135-aeqd-m.onnx",
+  "domain": {
+    "distance_km": [
+      0,
+      350.0
+    ],
+    "source_depth_km": [
+      0,
+      30.0
+    ],
+    "station_depth_km": [
+      -3,
+      1
+    ]
+  },
+  "travel_time_error_s": {
+    "mae": 0.006810839956737921,
+    "phase_mae": {
+      "P": 0.008408211171627045,
+      "S": 0.01143775787204504,
+      "Pg": 0.0045390017330646515,
+      "Sg": 0.007711193058639765,
+      "Pn": 0.0028253234922885895,
+      "Sn": 0.003239270066842437
+    }
+  },
+  "projection": {
+    "type": "aeqd",
+    "units": "m",
+    "lon0": 102.5,
+    "lat0": 27.5,
+    "radius_km": 6371.0
+  },
+  "station_z": "depth",
+  "phases": [
+    "P",
+    "S",
+    "Pg",
+    "Sg",
+    "Pn",
+    "Sn"
+  ]
+}

@@ -8,7 +8,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from onnx_io import export
+from onnx_io import export, write_model_descriptor
 from taup_samples import PHASES
 
 
@@ -211,8 +211,11 @@ def main():
             values = model(*(torch.from_numpy(p) for p in points)).numpy()
             buried_values = model(*(torch.from_numpy(p) for p in buried_points)).numpy()
         check = tuple(np.concatenate((a, b)) for a, b in zip(points, buried_points))
-        ort_max = export(model, args.output / f"{preset}.onnx", contract, check)
-        report["variants"][preset] = {"onnx_max_parity_s": ort_max, "phases": summarize(values, truth),
+        output = args.output / f"{preset}.onnx"
+        ort_max = export(model, output, contract, check)
+        phase_metrics = summarize(values, truth)
+        write_model_descriptor(output, contract, phase_metrics)
+        report["variants"][preset] = {"onnx_max_parity_s": ort_max, "phases": phase_metrics,
                                       "buried_receiver_phases": summarize(buried_values, buried_truth)}
     (args.output / f"{name}.validation.json").write_text(json.dumps(report, indent=2) + "\n")
 

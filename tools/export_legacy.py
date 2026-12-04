@@ -6,7 +6,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from onnx_io import export
+from onnx_io import export, write_model_descriptor
 
 
 class LegacyTravelTime(nn.Module):
@@ -84,7 +84,9 @@ def main():
         station[:, 2] = 0
     elif station_z == "elevation":
         station[:, 2] *= -1
-    print(f"{args.output}: max PyTorch / ONNX difference {export(model, args.output, contract, (source, station)):.6g} s")
+    error = export(model, args.output, contract, (source, station))
+    write_model_descriptor(args.output, contract)
+    print(f"{args.output}: max PyTorch / ONNX difference {error:.6g} s")
 
 
 if __name__ == "__main__":

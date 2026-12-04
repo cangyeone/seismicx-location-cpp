@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "onnx": "prem.onnx",
+  "domain": {
+    "distance_km": [
+      0,
+      350.0
+    ],
+    "source_depth_km": [
+      0,
+      30.0
+    ],
+    "station_depth_km": [
+      -3,
+      1
+    ]
+  },
+  "travel_time_error_s": {
+    "mae": 0.006221202785907344,
+    "phase_mae": {
+      "P": 0.006564382929354906,
+      "S": 0.009007743559777737,
+      "Pg": 0.005508736241608858,
+      "Sg": 0.008252662606537342,
+      "Pn": 0.0019136866321787238,
+      "Sn": 0.0026506567373871803
+    }
+  },
+  "projection": {
+    "type": "geographic",
+    "units": "degrees"
+  },
+  "station_z": "depth",
+  "phases": [
+    "P",
+    "S",
+    "Pg",
+    "Sg",
+    "Pn",
+    "Sn"
+  ]
+}

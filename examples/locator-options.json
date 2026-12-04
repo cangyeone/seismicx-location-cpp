@@ -1,0 +1,7 @@
+{
+  "horizontal_step_km": 20,
+  "use_z": false,
+  "fixed_depth_km": 12,
+  "rounds": 10,
+  "max_starts": 5
+}

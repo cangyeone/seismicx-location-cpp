@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "onnx": "time.real.pnsn.switch.v1.1.onnx",
+  "domain": {
+    "projected_xy_limit_km": 1500.0,
+    "source_depth_km": [
+      0,
+      70
+    ]
+  },
+  "travel_time_error_s": {
+    "mae": null,
+    "phase_mae": {
+      "Pg": null,
+      "Sg": null,
+      "Pn": null,
+      "Sn": null
+    }
+  },
+  "projection": {
+    "type": "aeqd",
+    "units": "km",
+    "lon0": 102.5,
+    "lat0": 27.5
+  },
+  "station_z": "depth",
+  "phases": [
+    "Pg",
+    "Sg",
+    "Pn",
+    "Sn"
+  ]
+}

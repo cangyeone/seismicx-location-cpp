@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "onnx": "time.v1.0.onnx",
+  "domain": {
+    "longitude_deg": [
+      95.0149,
+      109.985
+    ],
+    "latitude_deg": [
+      19.9922,
+      35.1662
+    ],
+    "source_depth_km": [
+      0,
+      50
+    ]
+  },
+  "travel_time_error_s": {
+    "mae": null,
+    "phase_mae": {
+      "P": null,
+      "S": null
+    }
+  },
+  "projection": {
+    "type": "aeqd",
+    "units": "km",
+    "lon0": 102.5,
+    "lat0": 27.5
+  },
+  "station_z": "zero",
+  "phases": [
+    "P",
+    "S"
+  ]
+}

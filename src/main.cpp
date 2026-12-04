@@ -14,6 +14,7 @@ using nlohmann::json;
 struct Arguments {
     fs::path model;
     fs::path models_dir;
+    fs::path locator_config;
     std::string preset;
     std::string device = "cpu";
     std::string input = "-";
@@ -30,7 +31,13 @@ Arguments parse(int argc, char** argv) {
             if (++i >= argc) throw std::invalid_argument("missing value for " + key);
             return std::string(argv[i]);
         };
-        if (key == "--model") result.model = value();
+        if (key == "--model" || key == "--model-config") {
+            if (!result.model.empty()) throw std::invalid_argument("provide only one model file");
+            result.model = value();
+            if (key == "--model-config" && result.model.extension() != ".json") {
+                throw std::invalid_argument("--model-config requires a JSON file");
+            }
+        } else if (key == "--locator-config") result.locator_config = value();
         else if (key == "--preset") result.preset = value();
         else if (key == "--models-dir") result.models_dir = value();
         else if (key == "--device") result.device = value();
@@ -52,12 +59,21 @@ Arguments parse(int argc, char** argv) {
 
 fs::path model_path(const Arguments& args, const fs::path& executable) {
     if (!args.model.empty()) return args.model;
-    const auto filename = args.preset + ".onnx";
-    if (!args.models_dir.empty()) return args.models_dir / filename;
+    const auto find_preset = [&](const fs::path& dir) -> fs::path {
+        for (const auto* suffix : {".model.json", ".onnx"}) {
+            const auto file = dir / (args.preset + suffix);
+            if (fs::is_regular_file(file)) return file;
+        }
+        return {};
+    };
+    if (!args.models_dir.empty()) {
+        if (const auto file = find_preset(args.models_dir); !file.empty()) return file;
+        throw std::invalid_argument("preset does not exist in --models-dir: " + args.preset);
+    }
     const std::array<fs::path, 4> candidates{fs::path("models"),
         executable.parent_path() / "../share/seismicx-location/models", SEISMICX_INSTALL_MODELS, SEISMICX_MODELS_DIR};
     for (const auto& dir : candidates) {
-        if (fs::is_regular_file(dir / filename)) return dir / filename;
+        if (const auto file = find_preset(dir); !file.empty()) return file;
     }
     throw std::invalid_argument("preset does not exist: " + args.preset + " (set --models-dir or --model)");
 }
@@ -74,7 +90,8 @@ int main(int argc, char** argv) {
     try {
         const auto args = parse(argc, argv);
         if (args.help) {
-            std::cout << "Usage: seismicx-locate [--preset ak135 | --model FILE] [--models-dir DIR]\n"
+            std::cout << "Usage: seismicx-locate [--preset ak135 | --model-config JSON | --model FILE]\n"
+                         "       [--locator-config JSON] [--models-dir DIR]\n"
                          "       [--device cpu|cuda[:N]|coreml|auto] [--input FILE|-] [--info | --list-devices]\n";
             return 0;
         }
@@ -82,10 +99,10 @@ int main(int argc, char** argv) {
             std::cout << json{{"devices", seismicx::Locator::available_devices()}}.dump() << '\n';
             return 0;
         }
-        const seismicx::Locator locator(model_path(args, fs::absolute(argv[0])), args.device);
+        const seismicx::Locator locator(model_path(args, fs::absolute(argv[0])), args.device, args.locator_config);
         const auto result = args.info ? locator.metadata() : locator.run(read_input(args.input));
         std::cout << result.dump(2) << '\n';
-        return 0;
+        return result.contains("error") ? 1 : 0;
     } catch (const std::exception& error) {
         std::cout << json{{"error", error.what()}}.dump(-1, ' ', false, json::error_handler_t::replace) << '\n';
         return 1;

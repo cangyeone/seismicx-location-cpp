@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "onnx": "prem-aeqd-km.onnx",
+  "domain": {
+    "distance_km": [
+      0,
+      350.0
+    ],
+    "source_depth_km": [
+      0,
+      30.0
+    ],
+    "station_depth_km": [
+      -3,
+      1
+    ]
+  },
+  "travel_time_error_s": {
+    "mae": 0.006222618681515248,
+    "phase_mae": {
+      "P": 0.00656586978584528,
+      "S": 0.009010754525661469,
+      "Pg": 0.0055096992291510105,
+      "Sg": 0.008254359476268291,
+      "Pn": 0.001912948559038341,
+      "Sn": 0.002651551039889455
+    }
+  },
+  "projection": {
+    "type": "aeqd",
+    "units": "km",
+    "lon0": 102.5,
+    "lat0": 27.5,
+    "radius_km": 6371.0
+  },
+  "station_z": "depth",
+  "phases": [
+    "P",
+    "S",
+    "Pg",
+    "Sg",
+    "Pn",
+    "Sn"
+  ]
+}

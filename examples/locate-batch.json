@@ -36,7 +36,7 @@
       "id": "EQ-002",
       "search": {"radius_km": 100},
       "picks": [
-        {"station_id": "STA1", "time": 1767225725.09756},
+        {"station_id": "STA1", "time": "2026-01-01T00:02:05.097560Z"},
         {"station_id": "STA1", "time": 1767225728.37597},
         {"station_id": "STA2", "time": 1767225731.57118},
         {"station_id": "STA2", "time": 1767225739.2277},

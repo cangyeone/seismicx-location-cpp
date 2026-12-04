@@ -1,7 +1,9 @@
 #include <seismicx/location.hpp>
 
+#include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 
@@ -21,6 +23,19 @@ void similar(double a, double b, double tolerance, const char* message) {
 json station(std::string id, double lon, double lat, double elev = 0) {
     return {{"id", std::move(id)}, {"longitude", lon}, {"latitude", lat}, {"elevation_m", elev}};
 }
+class TempDir {
+public:
+    TempDir() {
+        const auto suffix = std::chrono::steady_clock::now().time_since_epoch().count();
+        path = std::filesystem::temp_directory_path() / ("seismicx-test-" + std::to_string(suffix));
+        if (!std::filesystem::create_directory(path)) throw std::runtime_error("cannot create test directory");
+    }
+    ~TempDir() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+    std::filesystem::path path;
+};
 } // namespace
 
 int main(int argc, char** argv) {
@@ -94,6 +109,18 @@ int main(int argc, char** argv) {
         request["picks"] = json::array({{{"station_id", "A"}, {"time", arrivals[1].at("predicted_time")}}});
         auto blind = locator.run(request).at("arrivals")[0];
         similar(blind.at("residual_s"), 0, 1e-6, "timestamp-only phase matching failed");
+
+        request["picks"] = json::array({
+            {{"station_id", "A"}, {"time", "2026-01-01T00:00:20.750000Z"}},
+            {{"station_id", "A"}, {"time", 1767225620750}},
+            {{"station_id", "A"}, {"time", "1767225620.75"}}
+        });
+        const auto timestamps = locator.run(request).at("arrivals");
+        for (const auto& timed : timestamps) {
+            require(timed.at("phase") == timestamps[0].at("phase"), "time encoding changed inferred phase");
+            similar(timed.at("observed_travel_time_s"), 20.625, 1e-7, "automatic timestamp format");
+            similar(timed.at("residual_s"), timestamps[0].at("residual_s"), 1e-7, "time encoding changed residual");
+        }
 
         json picks = json::array();
         for (std::size_t i = 0; i < 6; ++i) {
@@ -185,6 +212,70 @@ int main(int argc, char** argv) {
                                       late.at("residual_s").get<double>()) /
                            std::sqrt(3.0);
         similar(station_a.at("rms_s"), a_rms, 1e-8, "wrong station RMS");
+        {
+            const auto descriptor = models / "ak135.model.json";
+            const seismicx::Locator configured(descriptor, device, models.parent_path() / "examples/locator-options.json");
+            json fixed_request{{"operation", "locate"}, {"stations", stations}, {"picks", picks},
+                               {"search", {{"radius_km", 100}, {"min_depth_km", -5}, {"max_depth_km", 35}}}};
+            fixed_request["search"]["center"] = {{"longitude", 102.5}, {"latitude", 27.5}};
+            fixed_request["picks"].push_back({{"station_id", "G"}, {"phase", "P"}, {"time", 1767225750}});
+            const auto fixed = configured.run(fixed_request);
+            similar(fixed.at("event").at("depth_km"), 12, 1e-9, "fixed depth not applied");
+            require(fixed.at("search").at("use_z") == false && fixed.at("search").at("rounds") == 10 &&
+                    fixed.at("search").at("max_retained_starts") == 5, "locator settings not applied");
+            require(fixed.at("warnings")[0].at("code") == "search_depth_clipped",
+                    "out-of-domain search depth was not reported");
+            const auto& outside_pick = fixed.at("arrivals").back();
+            require(outside_pick.at("excluded") == true &&
+                    outside_pick.at("exclusion_reason") == "epicentral_distance_out_of_range",
+                    "locate did not exclude an out-of-domain station before inference");
+            const auto mae = configured.metadata().at("travel_time_error_s").at("phase_mae").at("P").get<double>();
+            similar(fixed.at("arrivals")[0].at("effective_sigma_s"), std::hypot(0.5, mae), 1e-8,
+                    "phase error was not used in the fit");
+
+            TempDir tmp;
+            std::ifstream stream(descriptor);
+            auto contract = json::parse(stream);
+            contract["onnx"] = std::filesystem::absolute(models / "ak135.onnx").string();
+            contract["domain"]["longitude_deg"] = {102.2, 103.0};
+            contract["domain"]["latitude_deg"] = {26.6, 28.0};
+            contract["domain"]["distance_km"] = {0, 55};
+            const auto region = tmp.path / "region.model.json";
+            std::ofstream(region) << contract;
+            const auto empty_options = tmp.path / "empty.json";
+            std::ofstream(empty_options) << " ";
+            const seismicx::Locator restricted(region, device, empty_options);
+            require(restricted.metadata().at("locator").at("use_z") == true, "empty locator options require defaults");
+            json query{{"event", event}, {"phases", {"P"}}, {"stations", json::array({
+                stations[0], station("outside-longitude", 103.4, 27.5),
+                station("outside-distance", 102.95, 27.94),
+                station("outside-elevation", 102.72, 27.59, 3500)
+            })}};
+            const auto screened = restricted.run(query);
+            require(screened.at("arrivals")[0].at("available") == true, "in-domain station was discarded");
+            require(screened.at("warnings").size() == 3, "range filtering warnings missing");
+            for (const auto& warning : screened.at("warnings")) {
+                require(warning.at("scope") == "station", "unexpected warning scope");
+            }
+            require(screened.at("arrivals")[1].at("unavailable_reason") == "longitude_out_of_range" &&
+                    screened.at("arrivals")[2].at("unavailable_reason") == "epicentral_distance_out_of_range" &&
+                    screened.at("arrivals")[3].at("unavailable_reason") == "station_depth_out_of_range",
+                    "range filtering reasons do not match the domain");
+            query["event"]["depth_km"] = 38;
+            const auto outside = restricted.run(query);
+            require(outside.at("warnings")[0].at("code") == "source_depth_out_of_range" &&
+                    outside.at("arrivals")[0].at("travel_time_s").is_null(), "source bounds were not enforced");
+
+            contract["projection"] = {{"type", "aeqd"}, {"units", "km"}, {"lon0", 102.5}, {"lat0", 27.5}};
+            std::ofstream(region) << contract;
+            bool rejected = false;
+            try {
+                const seismicx::Locator wrong_projection(region, device);
+            } catch (const std::invalid_argument& e) {
+                rejected = std::string(e.what()).find("projection") != std::string::npos;
+            }
+            require(rejected, "model accepted a mismatched projection");
+        }
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

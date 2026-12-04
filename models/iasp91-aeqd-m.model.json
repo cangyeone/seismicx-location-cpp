@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "onnx": "iasp91-aeqd-m.onnx",
+  "domain": {
+    "distance_km": [
+      0,
+      350.0
+    ],
+    "source_depth_km": [
+      0,
+      30.0
+    ],
+    "station_depth_km": [
+      -3,
+      1
+    ]
+  },
+  "travel_time_error_s": {
+    "mae": 0.00641797831433338,
+    "phase_mae": {
+      "P": 0.008058243431150913,
+      "S": 0.011464286595582962,
+      "Pg": 0.004039285238832235,
+      "Sg": 0.006917612627148628,
+      "Pn": 0.002134996000677347,
+      "Sn": 0.00330133899115026
+    }
+  },
+  "projection": {
+    "type": "aeqd",
+    "units": "m",
+    "lon0": 102.5,
+    "lat0": 27.5,
+    "radius_km": 6371.0
+  },
+  "station_z": "depth",
+  "phases": [
+    "P",
+    "S",
+    "Pg",
+    "Sg",
+    "Pn",
+    "Sn"
+  ]
+}

@@ -32,3 +32,22 @@ def export(model, path, metadata, check_inputs):
     np.testing.assert_array_equal(actual < 0, expected < 0)
     np.testing.assert_allclose(actual, expected, atol=0.002, rtol=2e-5)
     return float(np.max(np.abs(actual - expected)))
+
+
+def write_model_descriptor(path, metadata, phase_metrics=None):
+    """Write the model contract consumed by the locator, beside the ONNX."""
+    path = Path(path)
+    domain = {field: metadata[field] for field in ("distance_km", "source_depth_km", "station_depth_km")
+              if field in metadata}
+    if "training_xy_km_limit" in metadata:
+        domain["projected_xy_limit_km"] = metadata["training_xy_km_limit"]
+    metrics = phase_metrics or {}
+    phase_mae = {phase: metrics.get(phase, {}).get("mae_s") for phase in metadata["phases"]}
+    comparable = [(metrics[phase]["compared"], error) for phase, error in phase_mae.items() if error is not None]
+    count = sum(n for n, _ in comparable)
+    overall = sum(n * error for n, error in comparable) / count if count else None
+    descriptor = {"version": 1, "onnx": path.name, "domain": domain,
+                  "travel_time_error_s": {"mae": overall, "phase_mae": phase_mae},
+                  "projection": metadata["projection"], "station_z": metadata["station_z"],
+                  "phases": list(metadata["phases"])}
+    path.with_suffix(".model.json").write_text(json.dumps(descriptor, indent=2) + "\n")

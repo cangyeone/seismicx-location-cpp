@@ -12,8 +12,10 @@ namespace seismicx {
 
 class Locator {
 public:
-    // Devices are cpu, cuda[:index], coreml, or auto.
+    // Model accepts a descriptor JSON or ONNX. Devices are cpu, cuda[:index], coreml, or auto.
     explicit Locator(const std::filesystem::path& model, std::string device = "cpu");
+    Locator(const std::filesystem::path& model, std::string device,
+            const std::filesystem::path& locator_config);
     ~Locator();
     Locator(Locator&&) noexcept;
     Locator& operator=(Locator&&) noexcept;
