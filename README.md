@@ -1,6 +1,8 @@
 # SeismicX Location C++
 
-C++20 近震定位库和 JSON 命令行工具。加载一个 ONNX 文件后，可批量查询震源到台站的走时，也可根据台站到时反演单个事件的位置和发震时刻。模型文件内嵌坐标系、单位、投影中心和震相顺序，调用方统一传入经纬度。
+C++20 近震定位库和 JSON 命令行工具。加载一个 ONNX 文件后，可批量查询震源到台站的走时，也可根据台站到时反演单个或多个事件的位置和发震时刻。模型文件内嵌坐标系、单位、投影中心和震相顺序，调用方统一传入经纬度。
+
+[详细中文使用指南](docs/user-guide.zh-CN.md) · [查询示例](examples/predict.json) · [批量定位示例](examples/locate-batch.json)
 
 ## 构建和运行
 
@@ -19,6 +21,7 @@ Linux 上安装 PROJ 和 nlohmann/json 开发包，将 `-DONNXRUNTIME_ROOT=/path
 ```bash
 build/seismicx-locate --preset ak135 --input examples/predict.json
 build/seismicx-locate --preset ak135 --input examples/locate.json
+build/seismicx-locate --preset ak135 --input examples/locate-batch.json > locate-batch-result.json
 cat examples/locate.json | build/seismicx-locate --preset iasp91 --device cpu
 build/seismicx-locate --preset prem-aeqd-m --info
 build/seismicx-locate --list-devices
@@ -70,6 +73,7 @@ cmake --install build --prefix "$PWD/install"
 - `operation: "predict"` 需要 `event.longitude`、`event.latitude` 和 `event.depth_km`。可用 `phases` 选择输出相，也可用 `picks` 针对单个台站查询和比较。省略两者时输出所有模型震相。提供 `event.origin_time` 时，输出含 `predicted_time`。
 - `operation: "locate"` 需要至少四个不同位置的台站。每个 `picks[]` 项含 `station_id` 和 `time`（可选 `phase`、`sigma_s`、`id`）。省略 `phase` 时，定位过程根据到时在可用震相中匹配。也可统一用 `travel_time_s` 输入相对发震时刻的秒数。带标签和无标签的拾取可以混用。绝对到时支持 Unix 秒或带时区的 ISO 8601，输出绝对时刻为 Unix 秒。
 - `locate` 可选 `search.center`（经纬度）、`radius_km`、`min_depth_km` 和 `max_depth_km`。`event` 可提供搜索初值及可选的已知 `origin_time`。定位器使用多起点三维搜索和 Huber 损失联合估计事件位置与发震时刻。返回匹配震相、观测减预测残差、RMS 及参与计算的拾取数。
+- `operation: "locate_batch"` 将多个事件放入同一个输入 JSON 的 `events[]`。候选震源合并到同一次 ONNX 推理，再分别定位，输出也按 `events[]` 汇总。单事件和批量定位都返回每个台站的 RMS，以及逐拾取的残差、绝对误差和 `excluded` 状态。
 
 [查询示例](examples/predict.json) · [独立 TauP 合成到时定位示例](examples/locate.json)
 

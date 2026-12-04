@@ -24,6 +24,7 @@ using detail::Projection;
 using detail::XYZ;
 
 constexpr double infinity = std::numeric_limits<double>::infinity();
+constexpr double huber_threshold = 1.5;
 constexpr double radians = std::numbers::pi / 180;
 
 double number(const Json& value, std::string_view field) {
@@ -118,7 +119,8 @@ struct Pick {
     Json id;
 };
 
-std::vector<std::size_t> phase_choices(const Model& model, const std::optional<std::string>& phase) {
+std::vector<std::size_t> phase_choices(const Model& model, const std::optional<std::string>& phase,
+                                       bool allow_unavailable = false) {
     const auto& phases = model.phases();
     std::vector<std::size_t> result;
     if (!phase) {
@@ -140,7 +142,9 @@ std::vector<std::size_t> phase_choices(const Model& model, const std::optional<s
             if (phases[j] == *phase + "g" || phases[j] == *phase + "n") result.push_back(j);
         }
     }
-    if (result.empty()) throw std::invalid_argument("phase is unsupported by the selected model: " + *phase);
+    if (result.empty() && !allow_unavailable) {
+        throw std::invalid_argument("phase is unsupported by the selected model: " + *phase);
+    }
     return result;
 }
 
@@ -168,7 +172,7 @@ std::vector<Pick> read_picks(const Json& request, const Stations& stations, cons
         if (locating && !time) throw std::invalid_argument("locate requires time or travel_time_s for each pick");
         const double sigma = optional_number(row, "sigma_s", 0.5);
         if (sigma < 0.001 || sigma > 60) throw std::invalid_argument("sigma_s must be within [0.001, 60]");
-        picks.push_back({index.at(key), phase, phase_choices(model, phase), time, relative, sigma,
+        picks.push_back({index.at(key), phase, phase_choices(model, phase, locating), time, relative, sigma,
                          row.contains("id") ? row.at("id") : Json(nullptr)});
     }
     return picks;
@@ -198,11 +202,18 @@ Match match(const float* travel, const Pick& pick, std::optional<double> observe
     return found;
 }
 
-Json arrival(const Match& match, const Model& model, std::optional<double> origin, bool residual) {
-    if (!std::isfinite(match.travel)) return {{"phase", nullptr}, {"travel_time_s", nullptr}, {"available", false}};
-    Json result{{"phase", model.phases()[match.phase]}, {"travel_time_s", match.travel}, {"available", true}};
-    if (origin) result["predicted_time"] = *origin + match.travel;
-    if (residual) result["residual_s"] = match.residual;
+Json arrival(const Match& match, const Model& model, std::optional<double> origin,
+             std::optional<double> observed) {
+    const bool available = std::isfinite(match.travel);
+    Json result{{"phase", available ? Json(model.phases()[match.phase]) : Json(nullptr)},
+                {"travel_time_s", available ? Json(match.travel) : Json(nullptr)},
+                {"available", available}};
+    if (available && origin) result["predicted_time"] = *origin + match.travel;
+    if (observed) {
+        result["observed_travel_time_s"] = *observed;
+        result["residual_s"] = available ? Json(match.residual) : Json(nullptr);
+        result["absolute_error_s"] = available ? Json(std::abs(match.residual)) : Json(nullptr);
+    }
     return result;
 }
 
@@ -224,7 +235,7 @@ Json predict(const Json& request, const Stations& stations, const Model& model) 
                 if (!origin) throw std::invalid_argument("timestamped prediction picks require event origin_time");
                 *obs -= *origin;
             }
-            auto row = arrival(match(values.data() + pick.station * nphase, pick, obs), model, origin, obs.has_value());
+            auto row = arrival(match(values.data() + pick.station * nphase, pick, obs), model, origin, obs);
             row["station_id"] = stations[pick.station].id;
             if (pick.phase) row["requested_phase"] = *pick.phase;
             if (!pick.id.is_null()) row["id"] = pick.id;
@@ -237,7 +248,7 @@ Json predict(const Json& request, const Stations& stations, const Model& model) 
         for (const auto& phase : phases) phase_picks.push_back({0, phase, phase_choices(model, phase), {}, false, 0.5, nullptr});
         for (std::size_t i = 0; i < stations.size(); ++i) {
             for (const auto& pick : phase_picks) {
-                auto row = arrival(match(values.data() + i * nphase, pick, {}), model, origin, false);
+                auto row = arrival(match(values.data() + i * nphase, pick, {}), model, origin, {});
                 row["requested_phase"] = *pick.phase;
                 row["station_id"] = stations[i].id;
                 rows.push_back(std::move(row));
@@ -258,7 +269,7 @@ struct Candidate {
 
 double loss(double standard) {
     const double r = std::abs(standard);
-    return r <= 1.5 ? r * r / 2 : 1.5 * (r - 0.75);
+    return r <= huber_threshold ? r * r / 2 : huber_threshold * (r - huber_threshold / 2);
 }
 
 double fit_origin(const float* times, const std::vector<Pick>& picks, std::size_t width, double origin) {
@@ -267,7 +278,7 @@ double fit_origin(const float* times, const std::vector<Pick>& picks, std::size_
         for (const auto& pick : picks) {
             const auto ray = match(times + pick.station * width, pick, *pick.time - origin);
             if (!std::isfinite(ray.travel)) continue;
-            const double weight = std::min(1.0, 1.5 * pick.sigma / std::max(std::abs(ray.residual), 1e-12)) /
+            const double weight = std::min(1.0, huber_threshold * pick.sigma / std::max(std::abs(ray.residual), 1e-12)) /
                                   (pick.sigma * pick.sigma);
             shift += weight * ray.residual;
             total_weight += weight;
@@ -346,22 +357,124 @@ Point network_center(const Stations& stations, const std::set<std::size_t>& used
     return {std::atan2(sum[1], sum[0]) / radians, std::atan2(sum[2], h) / radians, 0};
 }
 
-std::vector<float> evaluate_batch(std::span<const Candidate> candidates, const Projection& search,
-                                  const Stations& stations, const Model& model) {
-    std::vector<XYZ> sources, receivers;
-    sources.reserve(candidates.size() * stations.size());
-    receivers.reserve(sources.capacity());
-    for (const auto& candidate : candidates) {
-        const auto source = model.source(search.inverse(candidate.x, candidate.y, candidate.z));
-        for (const auto& station : stations) {
-            sources.push_back(source);
-            receivers.push_back(station.input);
-        }
+struct LocationSearch {
+    std::vector<Pick> picks;
+    Stations stations;
+    Projection projection;
+    std::vector<Candidate> candidates;
+    std::optional<double> fixed_origin;
+    double radius;
+    double min_z;
+    double max_z;
+    double time_base;
+    double xy_step;
+    double z_step;
+    bool relative;
+    bool unknown_phase;
+    Candidate best{};
+    std::vector<float> best_times{};
+
+    void score(Candidate& candidate, std::span<const float> times, std::size_t width);
+    void refine();
+    Json result(const Model& model) const;
+};
+
+void LocationSearch::score(Candidate& candidate, std::span<const float> times, std::size_t width) {
+    score_candidate(candidate, times.data(), picks, width, fixed_origin, unknown_phase);
+    if (candidate.score < best.score) {
+        best = candidate;
+        best_times.assign(times.begin(), times.end());
     }
-    return model.predict(sources, receivers);
 }
 
-Json locate(const Json& request, const Stations& all_stations, const Model& model) {
+void LocationSearch::refine() {
+    std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) { return a.score < b.score; });
+    if (candidates.empty() || !std::isfinite(candidates.front().score)) {
+        candidates.clear();
+        return;
+    }
+    std::vector<Candidate> seeds;
+    for (const auto& c : candidates) {
+        if (!std::isfinite(c.score)) break;
+        const auto too_close = [&](const Candidate& other) {
+            return std::hypot(c.x - other.x, c.y - other.y) < xy_step * 0.9 &&
+                   std::abs(c.z - other.z) < std::max(0.001, z_step * 0.9);
+        };
+        if (std::none_of(seeds.begin(), seeds.end(), too_close)) seeds.push_back(c);
+        if (seeds.size() == 7) break;
+    }
+    xy_step *= 0.55;
+    z_step *= 0.65;
+    candidates.clear();
+    std::set<std::array<double, 3>> coordinates;
+    for (const auto& seed : seeds) {
+        for (int i = -1; i <= 1; ++i) for (int j = -1; j <= 1; ++j) for (int k = -1; k <= 1; ++k) {
+            double x = seed.x + i * xy_step;
+            double y = seed.y + j * xy_step;
+            const double planar = std::hypot(x, y);
+            if (planar > radius) {
+                x *= radius / planar;
+                y *= radius / planar;
+            }
+            const double z = std::clamp(seed.z + k * z_step, min_z, max_z);
+            if (coordinates.insert({x, y, z}).second) candidates.push_back({x, y, z});
+        }
+    }
+}
+
+Json LocationSearch::result(const Model& model) const {
+    if (best_times.empty()) {
+        throw std::runtime_error("no location in the search domain has four stations with supported arrivals");
+    }
+    struct StationErrors {
+        std::size_t used = 0;
+        std::size_t excluded = 0;
+        double squared = 0;
+    };
+    const auto width = model.phases().size();
+    const auto origin = relative ? std::nullopt : std::optional(time_base + best.origin);
+    std::vector<StationErrors> errors(stations.size());
+    Json residuals = Json::array();
+    double squared = 0;
+    for (const auto& pick : picks) {
+        const double observed = *pick.time - best.origin;
+        const auto ray = match(best_times.data() + pick.station * width, pick, observed);
+        auto row = arrival(ray, model, origin, observed);
+        row["station_id"] = stations[pick.station].id;
+        if (pick.phase) row["requested_phase"] = *pick.phase;
+        if (!pick.id.is_null()) row["id"] = pick.id;
+        auto& stats = errors[pick.station];
+        const bool excluded = !std::isfinite(ray.travel);
+        row["excluded"] = excluded;
+        row["downweighted"] = !excluded && std::abs(ray.residual) > huber_threshold * pick.sigma;
+        if (excluded) {
+            row["exclusion_reason"] = pick.choices.empty() ? "unsupported_phase" : "unavailable_travel_time";
+            ++stats.excluded;
+        } else {
+            const double error_squared = ray.residual * ray.residual;
+            stats.squared += error_squared;
+            squared += error_squared;
+            ++stats.used;
+        }
+        residuals.push_back(std::move(row));
+    }
+    Json station_errors = Json::array();
+    for (std::size_t i = 0; i < stations.size(); ++i) {
+        const auto& stats = errors[i];
+        Json rms = stats.used ? Json(std::sqrt(stats.squared / static_cast<double>(stats.used))) : Json(nullptr);
+        station_errors.push_back({{"station_id", stations[i].id}, {"rms_s", std::move(rms)},
+                                  {"used_picks", stats.used}, {"excluded_picks", stats.excluded}});
+    }
+    Json result{{"event", to_json(projection.inverse(best.x, best.y, best.z))},
+                {"arrivals", std::move(residuals)}, {"station_errors", std::move(station_errors)},
+                {"rms_s", std::sqrt(squared / static_cast<double>(best.available))},
+                {"used_picks", best.available}, {"total_picks", picks.size()},
+                {"objective", best.score}};
+    if (origin) result["event"]["origin_time"] = *origin;
+    return result;
+}
+
+LocationSearch prepare_search(const Json& request, const Stations& all_stations, const Model& model) {
     auto picks = read_picks(request, all_stations, model, true);
     std::set<std::size_t> used;
     bool unknown_phase = false;
@@ -438,69 +551,128 @@ Json locate(const Json& request, const Stations& all_stations, const Model& mode
             candidates.push_back({start[0], start[1], start[2]});
         }
     }
-    Candidate best{};
-    double xy_step = radius / 4, z_step = (max_z - min_z) / 6;
-    const std::size_t width = model.phases().size();
-    const std::size_t stride = stations.size() * width;
-    std::vector<Candidate> seeds;
-    for (int round = 0; round < 12; ++round) {
-        for (std::size_t begin = 0; begin < candidates.size(); begin += 48) {
-            std::span<Candidate> batch(candidates.data() + begin, std::min<std::size_t>(48, candidates.size() - begin));
-            const auto times = evaluate_batch(batch, search, stations, model);
-            for (std::size_t i = 0; i < batch.size(); ++i) {
-                score_candidate(batch[i], times.data() + i * stride, picks, width, fixed_origin, unknown_phase);
-            }
+    return {std::move(picks), std::move(stations), std::move(search), std::move(candidates),
+            fixed_origin, radius, min_z, max_z, time_base, radius / 4, (max_z - min_z) / 6,
+            relative, unknown_phase};
+}
+
+struct InferenceStats {
+    std::size_t runs = 0;
+    std::size_t mixed_event_runs = 0;
+    std::size_t max_rows = 0;
+};
+
+InferenceStats run_searches(std::span<LocationSearch* const> searches, const Model& model) {
+    constexpr std::size_t max_rows = 24576;
+    constexpr int search_rounds = 12;
+    const auto width = model.phases().size();
+    struct Work {
+        LocationSearch* search;
+        Candidate* candidate;
+        std::size_t first_row;
+    };
+    std::vector<Work> work;
+    std::vector<XYZ> sources, receivers;
+    InferenceStats stats;
+    bool mixed = false;
+    auto flush = [&] {
+        if (work.empty()) return;
+        const auto times = model.predict(sources, receivers);
+        ++stats.runs;
+        stats.mixed_event_runs += mixed;
+        stats.max_rows = std::max(stats.max_rows, sources.size());
+        for (const auto& entry : work) {
+            const auto offset = entry.first_row * width;
+            const auto size = entry.search->stations.size() * width;
+            entry.search->score(*entry.candidate, std::span(times).subspan(offset, size), width);
         }
-        std::sort(candidates.begin(), candidates.end(), [](const auto& a, const auto& b) { return a.score < b.score; });
-        if (candidates.empty() || !std::isfinite(candidates.front().score)) break;
-        if (candidates.front().score <= best.score) best = candidates.front();
-        seeds.clear();
-        for (const auto& c : candidates) {
-            if (!std::isfinite(c.score)) break;
-            const auto too_close = [&](const Candidate& other) {
-                return std::hypot(c.x - other.x, c.y - other.y) < xy_step * 0.9 &&
-                       std::abs(c.z - other.z) < std::max(0.001, z_step * 0.9);
-            };
-            if (std::none_of(seeds.begin(), seeds.end(), too_close)) seeds.push_back(c);
-            if (seeds.size() == 7) break;
-        }
-        xy_step *= 0.55;
-        z_step *= 0.65;
-        candidates.clear();
-        std::set<std::array<double, 3>> coordinates;
-        for (const auto& seed : seeds) {
-            for (int i = -1; i <= 1; ++i) for (int j = -1; j <= 1; ++j) for (int k = -1; k <= 1; ++k) {
-                double x = seed.x + i * xy_step;
-                double y = seed.y + j * xy_step;
-                const double planar = std::hypot(x, y);
-                if (planar > radius) {
-                    x *= radius / planar;
-                    y *= radius / planar;
+        work.clear();
+        sources.clear();
+        receivers.clear();
+        mixed = false;
+    };
+
+    for (int round = 0; round < search_rounds; ++round) {
+        std::size_t count = 0;
+        for (auto* search : searches) count = std::max(count, search->candidates.size());
+        if (count == 0) break;
+        // Round-robin over events so even a partially filled tensor mixes event hypotheses.
+        for (std::size_t i = 0; i < count; ++i) {
+            for (auto* search : searches) {
+                if (i >= search->candidates.size()) continue;
+                if (sources.size() + search->stations.size() > max_rows) flush();
+                mixed |= !work.empty() && work.front().search != search;
+                auto& candidate = search->candidates[i];
+                work.push_back({search, &candidate, sources.size()});
+                const auto source = model.source(search->projection.inverse(candidate.x, candidate.y, candidate.z));
+                for (const auto& station : search->stations) {
+                    sources.push_back(source);
+                    receivers.push_back(station.input);
                 }
-                const double z = std::clamp(seed.z + k * z_step, min_z, max_z);
-                if (coordinates.insert({x, y, z}).second) candidates.push_back({x, y, z});
             }
         }
+        flush();
+        if (round + 1 < search_rounds) {
+            for (auto* search : searches) search->refine();
+        }
     }
-    if (!std::isfinite(best.score)) throw std::runtime_error("no location in the search domain has four stations with supported arrivals");
-    const auto times = evaluate_batch(std::span(&best, 1), search, stations, model);
-    Json residuals = Json::array();
-    double squared = 0;
-    for (const auto& pick : picks) {
-        const auto ray = match(times.data() + pick.station * width, pick, *pick.time - best.origin);
-        auto row = arrival(ray, model, relative ? std::nullopt : std::optional(time_base + best.origin), true);
-        row["station_id"] = stations[pick.station].id;
-        if (pick.phase) row["requested_phase"] = *pick.phase;
-        if (!pick.id.is_null()) row["id"] = pick.id;
-        if (std::isfinite(ray.travel)) squared += ray.residual * ray.residual;
-        residuals.push_back(std::move(row));
+    return stats;
+}
+
+Json locate(const Json& request, const Stations& stations, const Model& model) {
+    auto search = prepare_search(request, stations, model);
+    const std::array searches{&search};
+    run_searches(searches, model);
+    return search.result(model);
+}
+
+Json locate_batch(const Json& request, const Model& model) {
+    const auto& events = request.at("events");
+    if (!events.is_array() || events.empty() || events.size() > 128) {
+        throw std::invalid_argument("events must be an array with 1 to 128 entries");
     }
-    Json result{{"event", to_json(search.inverse(best.x, best.y, best.z))},
-                {"arrivals", std::move(residuals)}, {"rms_s", std::sqrt(squared / static_cast<double>(best.available))},
-                {"used_picks", best.available}, {"total_picks", picks.size()},
-                {"objective", best.score}};
-    if (!relative) result["event"]["origin_time"] = time_base + best.origin;
-    return result;
+    const auto common_stations = request.contains("stations") ? read_stations(request, model) : Stations{};
+    struct BatchEvent {
+        Json id;
+        std::optional<LocationSearch> search;
+        Json result;
+    };
+    std::vector<BatchEvent> entries;
+    entries.reserve(events.size());
+    std::vector<LocationSearch*> searches;
+    searches.reserve(events.size());
+    for (const auto& event : events) {
+        auto& entry = entries.emplace_back();
+        try {
+            if (!event.is_object()) throw std::invalid_argument("each batch event must be an object");
+            if (event.contains("id")) entry.id = event.at("id");
+            if (event.contains("stations")) {
+                entry.search = prepare_search(event, read_stations(event, model), model);
+            } else {
+                if (common_stations.empty()) throw std::invalid_argument("provide batch or event stations");
+                entry.search = prepare_search(event, common_stations, model);
+            }
+            searches.push_back(&*entry.search);
+        } catch (const std::exception& error) {
+            entry.result = {{"error", error.what()}};
+        }
+    }
+    const auto stats = run_searches(searches, model);
+    Json results = Json::array();
+    for (auto& entry : entries) {
+        if (entry.search) {
+            try {
+                entry.result = entry.search->result(model);
+            } catch (const std::exception& error) {
+                entry.result = {{"error", error.what()}};
+            }
+        }
+        if (!entry.id.is_null()) entry.result["id"] = std::move(entry.id);
+        results.push_back(std::move(entry.result));
+    }
+    return {{"events", std::move(results)},
+            {"inference", {{"runs", stats.runs}, {"mixed_event_runs", stats.mixed_event_runs},
+                           {"max_rows", stats.max_rows}}}};
 }
 
 } // namespace
@@ -527,12 +699,19 @@ Json Locator::metadata() const {
 Json Locator::run(const Json& request) const {
     const auto operation = request.value("operation", std::string("predict"));
     if (operation == "info") return metadata();
-    if (operation != "predict" && operation != "locate") throw std::invalid_argument("operation must be info, predict, or locate");
-    const auto stations = read_stations(request, impl_->model);
-    auto response = operation == "predict" ? predict(request, stations, impl_->model) : locate(request, stations, impl_->model);
+    const auto& model = impl_->model;
+    Json response;
+    if (operation == "locate_batch") {
+        response = locate_batch(request, model);
+    } else if (operation == "predict" || operation == "locate") {
+        const auto stations = read_stations(request, model);
+        response = operation == "predict" ? predict(request, stations, model) : locate(request, stations, model);
+    } else {
+        throw std::invalid_argument("operation must be info, predict, locate, or locate_batch");
+    }
     response["operation"] = operation;
-    response["model"] = impl_->model.metadata().at("name");
-    response["device"] = impl_->model.device();
+    response["model"] = model.metadata().at("name");
+    response["device"] = model.device();
     return response;
 }
 

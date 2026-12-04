@@ -121,6 +121,70 @@ int main(int argc, char** argv) {
         similar(result.at("event").at("longitude"), 102.5, 0.009, "unlabelled relative-time longitude");
         similar(result.at("event").at("latitude"), 27.5, 0.009, "unlabelled relative-time latitude");
         similar(result.at("event").at("depth_km"), 12, 1.3, "unlabelled relative-time depth");
+        json local_stations = json::array({stations[0], stations[1], stations[2], stations[3], stations[4]});
+        json second_event{{"longitude", 102.61}, {"latitude", 27.42}, {"depth_km", 8}};
+        const auto second_rays = locator.run({{"event", second_event}, {"stations", local_stations},
+                                              {"phases", {"Pg", "Sg"}}}).at("arrivals");
+        json relative_picks = json::array();
+        for (const auto& row : second_rays) {
+            relative_picks.push_back({{"station_id", row.at("station_id")}, {"phase", row.at("phase")},
+                                      {"travel_time_s", row.at("travel_time_s")}});
+        }
+        auto first_picks = picks;
+        first_picks.push_back({{"id", "unavailable"}, {"station_id", "A"}, {"phase", "Pn"},
+                               {"time", 1767225606.0}});
+        first_picks.push_back({{"id", "late"}, {"station_id", "A"}, {"phase", "Pg"},
+                               {"time", arrivals[2].at("predicted_time").get<double>() + 5}});
+        first_picks.push_back({{"id", "unsupported"}, {"station_id", "A"}, {"phase", "Lg"},
+                               {"time", 1767225618.0}});
+        json batch_request{{"operation", "locate_batch"}, {"stations", stations},
+                           {"events", json::array({
+                               {{"id", "absolute"}, {"picks", first_picks}, {"search", {{"radius_km", 100}}}},
+                               {{"id", "invalid"}, {"picks", json::array({picks[0]})}},
+                               {{"id", "relative"}, {"stations", local_stations}, {"picks", relative_picks},
+                                {"search", {{"radius_km", 85}}}}
+                           })}};
+        const auto batch = json::parse(locator.run_json(batch_request.dump()));
+        require(batch.at("events").size() == 3, "batch omitted an event");
+        require(batch.at("inference").at("mixed_event_runs").get<int>() > 0,
+                "multi-event search must actually share ONNX calls");
+        require(batch.at("inference").at("max_rows").get<int>() > 3000,
+                "expected a tensor containing candidates for both events");
+        const auto& first = batch.at("events")[0];
+        const auto& failed = batch.at("events")[1];
+        const auto& second = batch.at("events")[2];
+        require(first.at("id") == "absolute" && second.at("id") == "relative", "event output order changed");
+        require(failed.at("id") == "invalid" && failed.contains("error"), "invalid event was not isolated");
+        similar(first.at("event").at("longitude"), 102.5, 0.015, "batch event 1 longitude");
+        similar(first.at("event").at("origin_time"), 1767225600.125, 0.25, "batch event 1 origin");
+        similar(second.at("event").at("longitude"), 102.61, 0.009, "batch event 2 longitude");
+        similar(second.at("event").at("latitude"), 27.42, 0.009, "batch event 2 latitude");
+        similar(second.at("event").at("depth_km"), 8, 1.3, "batch event 2 depth");
+        require(!second.at("event").contains("origin_time"), "relative event has an absolute origin");
+        const auto& unavailable = first.at("arrivals")[12];
+        const auto& late = first.at("arrivals")[13];
+        const auto& unsupported = first.at("arrivals")[14];
+        require(unsupported.at("excluded") == true && unsupported.at("exclusion_reason") == "unsupported_phase",
+                "unsupported phase must be excluded from the fit");
+        require(unavailable.at("requested_phase") == "Pn" && unavailable.at("excluded") == true &&
+                unavailable.at("exclusion_reason") == "unavailable_travel_time" &&
+                unavailable.at("residual_s").is_null() && unavailable.at("absolute_error_s").is_null(),
+                "unavailable phase must carry exclusion details");
+        require(late.at("excluded") == false && late.at("downweighted") == true,
+                "Huber downweighting must be distinct from exclusion");
+        similar(late.at("absolute_error_s"), std::abs(late.at("residual_s").get<double>()), 1e-8,
+                "absolute residual mismatch");
+        similar(late.at("residual_s"),
+                late.at("observed_travel_time_s").get<double>() - late.at("travel_time_s").get<double>(), 1e-8,
+                "observed and predicted travel-time difference mismatch");
+        const auto& station_a = first.at("station_errors")[0];
+        require(station_a.at("station_id") == "A" && station_a.at("used_picks") == 3 &&
+                station_a.at("excluded_picks") == 2, "wrong station-level counts");
+        const auto picked = first.at("arrivals");
+        const auto a_rms = std::hypot(picked[0].at("residual_s").get<double>(), picked[1].at("residual_s").get<double>(),
+                                      late.at("residual_s").get<double>()) /
+                           std::sqrt(3.0);
+        similar(station_a.at("rms_s"), a_rms, 1e-8, "wrong station RMS");
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
