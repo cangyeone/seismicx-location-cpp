@@ -1,0 +1,104 @@
+{
+  "source": {
+    "url": "https://huggingface.co/cangyeone/robust_bayes_location/resolve/6c31829582fe7db45beab0aa56c5a1d8afa3e0e7/data/synthetic/loc.synth_arrivals_skfmm_noise.new.txt",
+    "revision": "6c31829582fe7db45beab0aa56c5a1d8afa3e0e7",
+    "sha256": "ba6bc0f4aa92e2e03e26eacaa3db1b27ec083d42456bf14cb43f70f46adc7a81",
+    "utc_baseline": "2022-09-05T00:00:00+00:00"
+  },
+  "sha256": {
+    "input_events_jsonl": "81e16f40a55f2e497841f68c14d7fbeb14c8ee8c39f50e0e457ca256a56c5b31",
+    "cpp_result_jsonl": "07d50f5cfa7e14fb74e0c62edebe685254e18137a861add5d03017f91448f63e",
+    "python_catalog_csv": "97f54ee0d2dfe8b3b9f77671f7fa903d15ef94a0072ef05767a696454a06843f"
+  },
+  "event_count": 100,
+  "input_pick_count": 2817,
+  "horizontal_distance": {
+    "method": "spherical_great_circle",
+    "earth_radius_km": 6371
+  },
+  "signed_error_convention": "estimate_minus_truth",
+  "metrics": {
+    "horizontal_km": {
+      "cpp": {
+        "median_absolute": 2.7037389092260424,
+        "mae": 28.37860174789956,
+        "p90_absolute": 101.3847812124059,
+        "rmse": 63.69029343875438,
+        "max_absolute": 291.56756440110695
+      },
+      "python": {
+        "median_absolute": 1.5633159849146858,
+        "mae": 6.81400410184824,
+        "p90_absolute": 6.64043013571135,
+        "rmse": 39.71402230179769,
+        "max_absolute": 394.6260868931786
+      },
+      "paired_closer_count": {
+        "cpp": 19,
+        "python": 81,
+        "tied": 0
+      },
+      "above_threshold_count": {
+        "threshold": 50.0,
+        "cpp": 20,
+        "python": 1
+      }
+    },
+    "depth_km": {
+      "cpp": {
+        "median_absolute": 3.35324693871582,
+        "mae": 9.091439393254444,
+        "p90_absolute": 26.45609518541601,
+        "rmse": 15.198188640771077,
+        "max_absolute": 50.0,
+        "mean_signed": 3.2592067027418454
+      },
+      "python": {
+        "median_absolute": 3.144149422645569,
+        "mae": 4.8720547962188725,
+        "p90_absolute": 11.447829055786134,
+        "rmse": 7.329446848699657,
+        "max_absolute": 26.185260772705078,
+        "mean_signed": 2.676292953491211
+      },
+      "paired_closer_count": {
+        "cpp": 38,
+        "python": 62,
+        "tied": 0
+      },
+      "above_threshold_count": {
+        "threshold": 20.0,
+        "cpp": 15,
+        "python": 4
+      }
+    },
+    "origin_s": {
+      "cpp": {
+        "median_absolute": 0.3135528564453125,
+        "mae": 4.104640674591065,
+        "p90_absolute": 18.74964396953583,
+        "rmse": 8.933013244581653,
+        "max_absolute": 35.036247968673706,
+        "mean_signed": 3.910503082275391
+      },
+      "python": {
+        "median_absolute": 0.20815706253051758,
+        "mae": 0.4341850519180298,
+        "p90_absolute": 0.6399051427841187,
+        "rmse": 1.5881579897303073,
+        "max_absolute": 15.353275060653687,
+        "mean_signed": -0.04454892635345459
+      },
+      "paired_closer_count": {
+        "cpp": 34,
+        "python": 66,
+        "tied": 0
+      },
+      "above_threshold_count": {
+        "threshold": 5.0,
+        "cpp": 20,
+        "python": 1
+      }
+    }
+  }
+}
